@@ -48,16 +48,21 @@ by one byte early on costs a full re-prefill.
 
 ## Architecture
 
-```
-                 ┌──────────── llm-gate ────────────┐
-client ──TLS──▶ proxy ──▶ :3032 gateway  ── auth, limits, capture
-                 │        :3033 management ── UI + JSON API (keep private)
-                 └───────────────┬──────────────────┘
-                                 │
-         /v1/messages, /v1/responses ─▶ AGENTIC_BASE (optional, else engine)
-         /v1/audio/transcriptions, /v1/realtime ─▶ STT_BASE (optional)
-         /v1/audio/speech ─▶ TTS_BASE (optional)
-         everything else allowed ─▶ VLLM_BASE (the engine)
+```mermaid
+flowchart LR
+    client([Client]) -- TLS --> proxy[Reverse proxy]
+    admin([Admin]) -. private network .-> mgmt
+
+    subgraph gate [llm-gate]
+        gw[":3032 gateway<br/>auth, limits, capture"]
+        mgmt[":3033 management<br/>UI + JSON API"]
+    end
+
+    proxy --> gw
+    gw -- "/v1/messages, /v1/responses" --> agentic["AGENTIC_BASE<br/>(optional, else engine)"]
+    gw -- "/v1/audio/transcriptions, /v1/realtime" --> stt["STT_BASE<br/>(optional)"]
+    gw -- "/v1/audio/speech" --> tts["TTS_BASE<br/>(optional)"]
+    gw -- "everything else allowed" --> engine["VLLM_BASE<br/>(the engine)"]
 ```
 
 Both listeners run in one process. Under `DATA_DIR` they keep:
