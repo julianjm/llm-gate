@@ -1,0 +1,38 @@
+# llm-gate: the authenticated front door, with full request logging.
+#
+#   :3032  gateway     the only port meant to be reachable from outside,
+#                      normally through a TLS-terminating reverse proxy
+#   :3033  management  users, keys, limits, consumption and the log viewer;
+#                      keep it off the internet
+#
+# The upstreams (engine, optional messages layer, optional speech services)
+# have no auth of their own, so the guarantee depends on nothing but this
+# gateway being reachable from outside. Pin that down with a firewall rule.
+#
+# Configuration lives in .env (copy .env.example).
+
+services:
+  llm-gate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: llm-gate:1.0
+    container_name: llm-gate
+    restart: unless-stopped
+    ports:
+      - "3032:3032"
+      - "3033:3033"
+    volumes:
+      - ./data:/var/lib/llm-gate
+    env_file:
+      - .env
+    # Lets VLLM_BASE=http://host.docker.internal:8000 reach an engine that
+    # runs on the Docker host itself.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://localhost:3033/health')\""]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

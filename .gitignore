@@ -1,0 +1,8 @@
+# Secrets: the admin key lives here.
+.env
+# Runtime state: SQLite database and captured request/response blobs.
+data/
+__pycache__/
+.pytest_cache/
+.venv/
+*.bak*

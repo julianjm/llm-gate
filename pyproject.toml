@@ -1,0 +1,10 @@
+[project]
+name = "llm-gate"
+version = "1.0.0"
+description = "Authenticated, logging reverse proxy for a self-hosted LLM engine"
+requires-python = ">=3.12"
+license = "MIT"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

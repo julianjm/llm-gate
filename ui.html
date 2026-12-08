@@ -1,0 +1,1392 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Gate</title>
+<style>
+  :root{
+    --bg:#0f1115; --panel:#171a21; --panel2:#1e222b; --line:#2a2f3a;
+    --fg:#e6e8ec; --dim:#9aa3b2; --accent:#5aa9ff; --ok:#3ecf8e;
+    --warn:#f5a524; --bad:#f55f5f;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--fg);
+       font:14px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  header{display:flex;align-items:center;gap:16px;padding:12px 16px;
+         border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.2px}
+  nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+  nav a{background:transparent;border:1px solid transparent;color:var(--dim);
+        padding:6px 12px;border-radius:6px;cursor:pointer;font-size:13px;
+        text-decoration:none}
+  nav a:hover{color:var(--fg);background:var(--panel2)}
+  nav a.on{color:var(--fg);background:var(--panel2);border-color:var(--line)}
+  main{padding:16px;max-width:1500px;margin:0 auto}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+        padding:14px;margin-bottom:14px;overflow:auto}
+  .card h2{font-size:13px;margin:0 0 10px;color:var(--dim);font-weight:600;
+           text-transform:uppercase;letter-spacing:.6px}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);
+        vertical-align:top}
+  th{color:var(--dim);font-weight:600;font-size:11px;text-transform:uppercase;
+     letter-spacing:.5px;white-space:nowrap}
+  tbody tr:hover{background:var(--panel2)}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  a{color:var(--accent)}
+  code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+  pre{background:var(--bg);border:1px solid var(--line);border-radius:6px;
+      padding:10px;overflow:auto;max-height:420px;white-space:pre-wrap;
+      word-break:break-word}
+  button.act,a.act{background:var(--panel2);border:1px solid var(--line);
+      color:var(--fg);padding:5px 10px;border-radius:6px;cursor:pointer;
+      font-size:12px;text-decoration:none;display:inline-block}
+  button.act:hover,a.act:hover{border-color:var(--accent)}
+  button.danger:hover{border-color:var(--bad);color:var(--bad)}
+  input,select{background:var(--bg);border:1px solid var(--line);color:var(--fg);
+               padding:6px 8px;border-radius:6px;font-size:13px;min-width:0}
+  label{display:block;font-size:11px;color:var(--dim);margin-bottom:3px;
+        text-transform:uppercase;letter-spacing:.4px}
+  .grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+  .pill{display:inline-block;white-space:nowrap;padding:1px 7px;border-radius:99px;font-size:11px;
+        border:1px solid var(--line);color:var(--dim)}
+  .pill.ok{color:var(--ok);border-color:#1d5f45}
+  .pill.bad{color:var(--bad);border-color:#6b2b2b}
+  .pill.warn{color:var(--warn);border-color:#6b5420}
+  .tiles{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+  .tile{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:10px}
+  .tile .v{font-size:20px;font-variant-numeric:tabular-nums}
+  .tile .k{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.5px}
+  .gate{max-width:360px;margin:12vh auto}
+  .keyout{background:#13251c;border:1px solid #1d5f45;border-radius:6px;padding:10px;
+          margin-top:8px;word-break:break-all}
+  img.shot{max-width:100%;border:1px solid var(--line);border-radius:6px;margin:6px 0;
+           background:#000}
+  .muted{color:var(--dim)}
+
+  /* Block categories. Kept low-saturation so a long table stays readable:
+     the left rule is for scanning, the pill for identifying. */
+  tr.blk > td:first-child{border-left:3px solid transparent}
+  tr.b-tools      > td:first-child{border-left-color:#7c6cf0}
+  tr.b-system     > td:first-child{border-left-color:#d79a2b}
+  tr.b-user       > td:first-child{border-left-color:#4b8ff0}
+  tr.b-assistant  > td:first-child{border-left-color:#2fa37a}
+  tr.b-tooluse    > td:first-child{border-left-color:#2f8fa3}
+  tr.b-toolresult > td:first-child{border-left-color:#5a6372}
+  tr.b-media      > td:first-child{border-left-color:#c2559b}
+  tr.b-thinking   > td:first-child{border-left-color:#6b5fa8}
+  /* Only these two get a tint, so the tint keeps meaning something. */
+  tr.b-system{background:rgba(215,154,43,.055)}
+  tr.b-media{background:rgba(194,85,155,.055)}
+
+  .cat{display:inline-block;padding:0 6px;border-radius:4px;font-size:11px;
+       border:1px solid currentColor;white-space:nowrap}
+  .c-tools{color:#9a8dff} .c-system{color:#e0ad48} .c-user{color:#74a9f5}
+  .c-assistant{color:#55bb95} .c-tooluse{color:#4fa8bb} .c-toolresult{color:#8b93a1}
+  .c-media{color:#d87ab5} .c-thinking{color:#8d82c4}
+  .legend{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 8px;font-size:11px}
+  .turn{border-left:3px solid var(--line);padding:2px 0 2px 10px;margin:0 0 10px}
+  .turn h4{margin:0 0 3px;font-size:11px;text-transform:uppercase;
+           letter-spacing:.5px;font-weight:600}
+  .turn .body{white-space:pre-wrap;word-break:break-word;font-size:13px}
+  .turn .body.mono{font-family:ui-monospace,Menlo,monospace;font-size:12px;
+                   color:var(--dim)}
+  .t-system{border-left-color:#d79a2b} .t-system h4{color:#e0ad48}
+  .t-user{border-left-color:#4b8ff0} .t-user h4{color:#74a9f5}
+  .t-assistant{border-left-color:#2fa37a} .t-assistant h4{color:#55bb95}
+  .t-tooluse{border-left-color:#2f8fa3} .t-tooluse h4{color:#4fa8bb}
+  .t-toolresult{border-left-color:#5a6372} .t-toolresult h4{color:#8b93a1}
+  .t-thinking{border-left-color:#6b5fa8} .t-thinking h4{color:#8d82c4}
+  .t-media{border-left-color:#c2559b} .t-media h4{color:#d87ab5}
+  /* Turns reassembled from the response, not read from the request body:
+     dashed, so it is obvious which side of the exchange they came from. */
+  .turn.fromresp{border-left-style:dashed}
+  button.tiny{background:transparent;border:1px solid var(--line);color:var(--dim);
+      font-size:11px;padding:1px 6px;border-radius:4px;cursor:pointer;margin-top:4px}
+  button.tiny:hover{color:var(--fg);border-color:var(--accent)}
+  pre.open{max-height:60vh}
+  .row{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+  td.cost{cursor:help;white-space:nowrap}
+  table.pricing input{width:100%}
+  table.pricing td{vertical-align:middle}
+  .small{font-size:12px}
+  .nowrap{white-space:nowrap}
+  a.sid{display:inline-block;max-width:28ch;overflow:hidden;text-overflow:ellipsis;
+        white-space:nowrap;vertical-align:bottom;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
+        font-size:12px}
+  button.copy{margin:0 0 0 4px;padding:0 4px;vertical-align:middle}
+  th a.sort{color:inherit;text-decoration:none}
+  th a.sort:hover{color:var(--fg)}
+  th .arrow{color:var(--accent)}
+  details.help{margin:0 0 10px;font-size:12px;color:var(--dim)}
+  details.help summary{cursor:pointer;width:max-content}
+  details.help p{margin:6px 0 0;max-width:90ch}
+  .head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+  .head h2{margin:0}
+  .head .back{margin-left:auto}
+  .meta{display:flex;gap:22px;flex-wrap:wrap;margin-top:12px;font-size:13px}
+  .meta .k{display:block;color:var(--dim);text-transform:uppercase;font-size:11px;
+           letter-spacing:.4px}
+  .tile .v.small{font-size:14px;overflow-wrap:anywhere;padding-top:4px}
+  .tile.wide{grid-column:span 2}
+  td.nw{white-space:nowrap}
+  nav .sep{width:1px;background:var(--line);margin:4px 6px}
+  tr.diffrow > td{background:var(--bg)}
+  tr.diffrow:hover{background:transparent}
+  .filters{padding:10px 14px}
+  .filters select{min-width:110px;max-width:240px}
+  pre.err{border-color:#6b2b2b;color:var(--bad);margin:10px 0 0}
+  .tile .k + .k{margin-top:2px}
+  .bar{height:6px;background:var(--panel2);border-radius:3px;overflow:hidden;margin-top:6px}
+  .bar > div{height:100%;background:var(--accent);transition:width .4s}
+  .bar.indeterminate > div{width:30%;animation:slide 1.2s ease-in-out infinite}
+  @keyframes slide{from{margin-left:-30%}to{margin-left:100%}}
+  button[disabled]{opacity:.45;cursor:not-allowed}
+  @media (max-width:600px){ main{padding:10px} header{flex-wrap:wrap} }
+</style>
+</head>
+<body>
+
+<div id="gate" class="gate card" hidden>
+  <h2>Admin key</h2>
+  <input id="gateKey" type="password" placeholder="ADMIN_KEY" style="width:100%"
+         onkeydown="if(event.key==='Enter')login()">
+  <div style="margin-top:10px"><button class="act" onclick="login()">Sign in</button></div>
+  <p class="muted" id="gateErr" style="font-size:12px"></p>
+</div>
+
+<div id="app" hidden>
+<header>
+  <h1>LLM Gate</h1>
+  <nav id="nav">
+    <a href="#/usage">Usage</a>
+    <a href="#/requests">Requests</a>
+    <a href="#/sessions">Sessions</a>
+    <span class="sep"></span>
+    <a href="#/users">Users</a>
+    <a href="#/keys">Keys</a>
+    <span class="sep"></span>
+    <a href="#/pricing">Pricing</a>
+    <a href="#/audit">Audit</a>
+    <a href="#/maintenance">Maintenance</a>
+  </nav>
+</header>
+<main><div id="view"></div></main>
+</div>
+
+<script>
+// State that must survive a reload lives in the URL hash, so F5, the back
+// button and a pasted link all land on the same place. Only the admin key is
+// kept aside, in sessionStorage, and never in the URL.
+const S = { key:null };
+
+// ----------------------------------------------------------------- format
+function h(s){ return String(s==null?'':s).replace(/[&<>"']/g,
+  c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function n(v){ return v==null?'—':Number(v).toLocaleString('en-US'); }
+function ms(v){ return v==null?'—':(v>=1000?(v/1000).toFixed(1)+' s':v+' ms'); }
+function dur(s){ if(s==null) return '—';
+  return s>=3600?(s/3600).toFixed(1)+' h':(s>=60?Math.round(s/60)+' min':s+' s'); }
+const pad = x => String(x).padStart(2,'0');
+// One timestamp format everywhere, whatever the browser's locale. The age is
+// on hover.
+function tsAbs(t){ if(!t) return '—'; const d=new Date(t*1000);
+  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} `+
+         `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; }
+function ago(t){ if(!t) return '';
+  const s=Math.abs(Math.round(Date.now()/1000-t));
+  const v=s<60?s+' s':s<3600?Math.round(s/60)+' min':s<86400?(s/3600).toFixed(1)+' h'
+         :(s/86400).toFixed(1)+' d';
+  return t*1000>Date.now()?'in '+v:v+' ago'; }
+function ts(t){ return t?`<span class="nowrap" title="${ago(t)}">${tsAbs(t)}</span>`:'—'; }
+// Cents are noise on a big total and everything on a single turn.
+function usd(v){ if(v==null) return '—'; v=Number(v);
+  return '$'+(v===0?'0':v<1?v.toFixed(4):v.toLocaleString('en-US',
+    {minimumFractionDigits:2,maximumFractionDigits:2})); }
+function bytes(b){ if(b==null) return '—';
+  const u=['B','KB','MB','GB']; let i=0; while(b>=1024&&i<3){b/=1024;i++;}
+  return b.toFixed(i?1:0)+' '+u[i]; }
+
+// Notional cost with the per-counter breakdown on hover.
+function costHtml(c){
+  if(!c) return '<span class="muted">—</span>';
+  const saved = c.no_cache - c.usd;
+  const tip = [`input ${usd(c.in)}`, `cache read ${usd(c.cache_read)}`,
+    `cache write ${usd(c.cache_write)}`, `output ${usd(c.out)}`,
+    `without prefix cache ${usd(c.no_cache)}`+
+      (saved>0?` (cache saved ${usd(saved)})`:''),
+    c.unpriced_tokens?`${n(c.unpriced_tokens)} tokens matched no pricing rule`:null
+  ].filter(Boolean).join('\n');
+  return `<span class="cost" title="${h(tip)}">${usd(c.usd)}${
+    c.unpriced_tokens?' <span class="pill warn">unpriced</span>':''}</span>`;
+}
+function sumCost(list){
+  const t={usd:0,in:0,cache_read:0,cache_write:0,out:0,no_cache:0,unpriced_tokens:0};
+  list.forEach(c=>{ if(c) for(const k in t) t[k]+=c[k]||0; });
+  return t;
+}
+const COST_NOTE = `Cost is notional: what this traffic would have cost on a
+  metered API under the rules on the <a href="#/pricing">Pricing</a> page.
+  Nothing is billed. Hover a figure for the breakdown.`;
+
+function hitPct(cached, fresh){
+  const s=(cached||0)+(fresh||0); return s?cached*100/s:null; }
+function hitHtml(p){
+  if(p==null) return '<span class="muted">—</span>';
+  return `<span class="pill ${p>=70?'ok':(p>=40?'warn':'bad')}">${p.toFixed(1)}%</span>`; }
+
+// The classifier's own rows carry "for request N" in the error column: a
+// note, not a failure, unless something follows it.
+const isNote = e => /^for request \d+$/.test(e||'');
+
+function reqStatus(x){
+  if(x.denied) return [`<span class="pill bad" title="Refused by the gateway">${h(x.denied)}</span>`, 4];
+  if(x.status==null) return ['<span class="pill">in flight</span>', 0];
+  const err = x.error && !isNote(x.error) ? x.error : null;
+  if(x.status>=400) return [`<span class="pill warn" title="${h(err||'')}">${x.status}</span>`, 3];
+  if(err) return [`<span class="pill warn" title="${h(err)}">${x.status} · error</span>`, 2];
+  return [`<span class="pill ok">${x.status}</span>`, 1];
+}
+function aggStatus(errors, denied){
+  const p=[];
+  if(errors) p.push(`<span class="pill warn">${n(errors)} error${errors>1?'s':''}</span>`);
+  if(denied) p.push(`<span class="pill bad">${n(denied)} denied</span>`);
+  return [p.join(' ')||'<span class="pill ok">ok</span>', (errors||0)+(denied||0)];
+}
+
+// Session ids are shown whole; only a very long one is cut, with the full
+// value on hover and a copy button.
+function sidHtml(sid){
+  if(!sid) return '<span class="muted">—</span>';
+  return `<span class="nowrap"><a class="sid" href="#/sessions/${encodeURIComponent(sid)}"
+    title="${h(sid)}">${h(sid)}</a>${copyBtn(sid)}</span>`; }
+function copyBtn(v){ return `<button class="tiny copy" data-copy="${h(v)}" title="Copy">⧉</button>`; }
+// A key is named by its label, or by its (non-secret) prefix.
+function keyHtml(x){
+  if(!x.key_label && !x.key_prefix) return '';
+  return x.key_label ? `<span title="${h(x.key_prefix||'')}…">${h(x.key_label)}</span>`
+                     : `<code>${h(x.key_prefix)}…</code>`; }
+function whoHtml(x){
+  const k=keyHtml(x);
+  return `${h(x.user_name||'—')}${k?' <span class="muted small">· '+k+'</span>':''}`; }
+function modelHtml(x){
+  return x.model?`<code>${h(x.model)}</code>${x.models>1?
+    ' <span class="pill warn">'+x.models+' models</span>':''}`:'<span class="muted">—</span>'; }
+
+// ---------------------------------------------------------- column catalog
+// Every table is built from this list, so a column has one name, one format
+// and one place wherever it appears. Order in every table: identity, time,
+// who, model, path, status, count, tokens, latency, cost, then the view's
+// own columns. Rows are normalised to these field names first.
+const COLS = {
+  id:     {label:'#', num:1, cell:x=>`<a href="#/requests/${x.id}">${x.id}</a>`, val:x=>x.id},
+  session:{label:'Session', cell:x=>sidHtml(x.sid), val:x=>x.sid},
+  ts:     {label:'Time', cls:'muted nw', cell:x=>ts(x.ts), val:x=>x.ts},
+  who:    {label:'User · key', sort:'user', cls:'nw', cell:whoHtml,
+           val:x=>(x.user_name||'')+' '+(x.key_label||x.key_prefix||'')},
+  model:  {label:'Model', cls:'nw', cell:modelHtml, val:x=>x.model},
+  path:   {label:'Path', cell:x=>x.path?`<code>${h(x.path)}</code>`:'—', val:x=>x.path},
+  status: {label:'Status', cls:'nw', cell:x=>x.status_html, val:x=>x.status_val},
+  count:  {label:'Requests', num:1, cell:x=>n(x.count), val:x=>x.count},
+  in:     {label:'Input', num:1, title:'Input tokens not served from the prefix cache',
+           cell:x=>n(x.inp), val:x=>x.inp},
+  cached: {label:'Cached', num:1, title:'Input tokens read from the prefix cache',
+           cell:x=>n(x.cached), val:x=>x.cached},
+  hit:    {label:'Hit', num:1, title:'Cache hit: cached ÷ (cached + input)',
+           cell:x=>hitHtml(hitPct(x.cached,x.inp)), val:x=>hitPct(x.cached,x.inp)},
+  out:    {label:'Output', num:1, title:'Output tokens', cell:x=>n(x.out), val:x=>x.out},
+  ttft:   {label:'TTFT', num:1, title:'Time to first token', cell:x=>ms(x.ttft), val:x=>x.ttft},
+  total:  {label:'Total', num:1, title:'Time until the response ended',
+           cell:x=>ms(x.total), val:x=>x.total},
+  cost:   {label:'Cost', num:1, title:'Notional cost under the Pricing rules',
+           // A request that never reached the model has no cost, not a $0 one.
+           cell:x=>x.inp==null&&x.cached==null&&x.out==null?'<span class="muted">—</span>'
+                   :costHtml(x.cost), val:x=>x.cost?x.cost.usd:null},
+  stop:   {label:'Stop', cls:'muted', cell:x=>h(x.stop||''), val:x=>x.stop},
+};
+
+// Normalisers: every endpoint's row onto the catalog's field names.
+function normReq(r){
+  const [sh, sv] = reqStatus(r);
+  return {...r, sid:r.session_id, inp:r.input_tokens, cached:r.cache_read_tokens,
+    cwrite:r.cache_write_tokens, out:r.output_tokens, ttft:r.ttft_ms,
+    total:r.total_ms, stop:r.stop_reason, status_html:sh, status_val:sv};
+}
+function normAgg(r, f){
+  const [sh, sv] = aggStatus(r.errors, r.denied);
+  return {...r, ...f, status_html:sh, status_val:sv};
+}
+
+// ------------------------------------------------------------------ tables
+// spec: 'name' from the catalog, {c:'name', ...overrides}, or a column of the
+// view's own {key, label, cell, val}. Sorting is on the server for paged lists
+// (opts.server: the sort keys it accepts) and in the page otherwise; either
+// way the choice lives in the URL.
+function resolveCol(spec){
+  if(typeof spec==='string') return {...COLS[spec], key:COLS[spec].sort||spec};
+  if(spec.c) return {...COLS[spec.c], key:spec.sort||COLS[spec.c].sort||spec.c, ...spec};
+  return spec;
+}
+function table(r, specs, rows, opts={}){
+  const cols = specs.map(resolveCol);
+  const sort = r.q.get('sort') || opts.sort, dir = r.q.get('dir') || opts.dir || 'desc';
+  if(!opts.server && sort){
+    const c = cols.find(c=>c.key===sort);
+    if(c && c.val){
+      const sign = dir==='asc'?1:-1;
+      rows = rows.slice().sort((a,b)=>{
+        const va=c.val(a), vb=c.val(b);
+        if(va==null||va==='') return (vb==null||vb==='')?0:1;
+        if(vb==null||vb==='') return -1;
+        return (typeof va==='number'&&typeof vb==='number'?va-vb
+                :String(va).localeCompare(String(vb)))*sign;
+      });
+    }
+  }
+  const sortable = c => c.val && (opts.server ? opts.server.includes(c.key) : true);
+  const head = cols.map(c=>{
+    const cls = c.num?' class="num"':'';
+    const tip = c.title?` title="${h(c.title)}"`:'';
+    if(!sortable(c)) return `<th${cls}${tip}>${c.label}</th>`;
+    const on = c.key===sort;
+    const next = on && dir==='desc' ? 'asc' : 'desc';
+    return `<th${cls}${tip}><a class="sort" href="${hrefWith(r,{sort:c.key,dir:next,limit:null})}"
+      >${c.label}${on?`<span class="arrow">${dir==='asc'?' ▲':' ▼'}</span>`:''}</a></th>`;
+  }).join('');
+  const body = rows.map(x=>`<tr${opts.rowAttrs?' '+opts.rowAttrs(x):''}>${cols.map(c=>
+    `<td class="${[c.num?'num':'',c.cls||''].join(' ').trim()}">${c.cell(x)}</td>`).join('')}</tr>`
+  ).join('') || `<tr><td colspan="${cols.length}" class="muted">${opts.empty||'Nothing here.'}</td></tr>`;
+  return `<table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+
+function helpBox(html){
+  return `<details class="help"><summary>About this view</summary><p>${html}</p></details>`; }
+
+// Detail pages open with the same tiles, in the catalog's order.
+function tiles(x, keys, extra=[]){
+  const T = {
+    model:['Model', x.model?h(x.model):'—', 'small'],
+    in:['Input', n(x.inp)], cached:['Cached', n(x.cached)],
+    hit:['Hit', (p=>p==null?'—':p.toFixed(1)+'%')(hitPct(x.cached,x.inp))],
+    out:['Output', n(x.out)], ttft:[x.ttft_label||'TTFT', ms(x.ttft)],
+    total:['Total', ms(x.total)],
+    cost:['Cost', usd(x.cost&&x.cost.usd)],
+  };
+  return `<div class="tiles">${keys.map(k=>T[k]).concat(extra).map(([k,v,cls])=>
+    `<div class="tile${cls==='small'?' wide':''}"${k==='Cost'&&x.cost?` title="without prefix cache ${h(usd(x.cost.no_cache))}"`:''}>
+      <div class="k">${k}</div><div class="v ${cls||''}">${v}</div></div>`).join('')}</div>`;
+}
+function metaRow(items){
+  return `<div class="meta">${items.filter(Boolean).map(([k,v])=>
+    `<div><span class="k">${k}</span>${v}</div>`).join('')}</div>`; }
+
+// Back to the list as it was left, filters and sort included.
+function rememberList(view){ sessionStorage.setItem('last:'+view, location.hash); }
+function backLink(view, label){
+  const to = sessionStorage.getItem('last:'+view) || '#/'+view;
+  return `<a class="act back" href="${h(to)}">← ${label}</a>`; }
+
+// --------------------------------------------------------------- filters
+let _filters = null;
+async function filterBar(r, fields){
+  const f = await api('/filters'); _filters = f;
+  const user = r.q.get('user');
+  const opts = {
+    user: ['User', f.users.map(u=>[u.id, u.name])],
+    key: ['Key', f.keys.filter(k=>!user||String(k.user_id)===user)
+                  .map(k=>[k.id, `${k.user_name} · ${k.label||k.prefix+'…'}`])],
+    model: ['Model', f.models.map(m=>[m,m])],
+    path: ['Path', f.paths.map(p=>[p,p])],
+    status: ['Status', fields.includes('cold')?[['errors','with errors or denials']]
+              :[['ok','ok'],['errors','errors'],['denied','denied']]],
+    slow: ['TTFT', [[5000,'≥ 5 s'],[10000,'≥ 10 s'],[30000,'≥ 30 s']]],
+    cold: ['Cache', [[1,'hit under 50%']]],
+  };
+  const any = fields.some(k=>r.q.get(k));
+  const sel = k => `<div><label>${opts[k][0]}</label><select data-param="${k}">
+    <option value="">any</option>${opts[k][1].map(([v,t])=>
+      `<option value="${h(v)}"${r.q.get(k)===String(v)?' selected':''}>${h(t)}</option>`).join('')}
+    </select></div>`;
+  return `<div class="card filters"><div class="row">${fields.map(sel).join('')}
+    ${any?`<a class="act" href="${hrefWith(r, Object.fromEntries(
+      fields.map(k=>[k,null]).concat([['limit',null]])))}">Clear filters</a>`:''}</div></div>`;
+}
+document.addEventListener('change', e=>{
+  const s = e.target.closest('select[data-param]'); if(!s) return;
+  const ch = {[s.dataset.param]: s.value||null, limit:null};
+  if(s.dataset.param==='user') ch.key = null;
+  go(hrefWith(parseHash(), ch));
+});
+document.addEventListener('click', e=>{
+  const b = e.target.closest('[data-copy]'); if(!b) return;
+  copyText(b.dataset.copy).then(()=>{ b.textContent='✓';
+    setTimeout(()=>b.textContent='⧉', 900); });
+});
+// navigator.clipboard needs a secure context; the management port is often
+// plain http on a LAN address, hence the fallback.
+async function copyText(t){
+  if(navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
+  const ta=document.createElement('textarea'); ta.value=t; ta.style.position='fixed';
+  ta.style.opacity='0'; document.body.appendChild(ta); ta.select();
+  document.execCommand('copy'); ta.remove();
+}
+function moreLink(r, d, limit){
+  return d.more?`<div style="margin-top:10px"><a class="act"
+    href="${hrefWith(r,{limit:limit+PAGE})}">Show ${PAGE} more</a></div>`:''; }
+const PAGE = 200;
+
+// Section + role + kind collapsed into one label, because none of the three
+// identifies a block on its own.
+const CATS = {
+  tools:'tools', system:'system', user:'user', assistant:'assistant',
+  tooluse:'tool use', toolresult:'tool result', media:'image',
+  thinking:'thinking'};
+function catOf(b){
+  const k = (b.kind||'').toLowerCase();
+  // Anthropic, OpenAI chat and OpenAI Responses name these differently; the
+  // category is what the three have in common.
+  if(k === 'image' || k === 'image_url' || k === 'input_image' || k === 'input_file'
+     || (b.media && b.media.length)) return 'media';
+  if(k === 'tool_use' || k === 'server_tool_use' || k === 'function_call'
+     || k === 'custom_tool_call') return 'tooluse';
+  if(k === 'tool_result' || k === 'web_search_tool_result'
+     || k === 'function_call_output') return 'toolresult';
+  if(k === 'thinking' || k === 'redacted_thinking' || k === 'reasoning')
+    return 'thinking';
+  if(b.section === 'tools') return 'tools';
+  if(b.section === 'system' || b.role === 'system') return 'system';
+  if(b.role === 'assistant') return 'assistant';
+  if(b.role === 'user') return 'user';
+  return 'system';
+}
+function catPill(c){ return `<span class="cat c-${c}">${CATS[c]||c}</span>`; }
+function legend(cats){
+  return `<div class="legend">${[...cats].map(c=>
+    `<span class="cat c-${c}">${CATS[c]||c}</span>`).join('')}</div>`;
+}
+
+async function api(path, opts={}){
+  const r = await fetch('/api'+path, {...opts, headers:{
+    'x-admin-key':S.key, 'content-type':'application/json', ...(opts.headers||{})}});
+  if(r.status===401){ S.key=null; sessionStorage.removeItem('ak');
+    gate('Key rejected.'); throw new Error('unauthorized'); }
+  if(!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+
+// ------------------------------------------------------------------ router
+function parseHash(){
+  const raw = location.hash.replace(/^#\/?/, '');
+  const i = raw.indexOf('?');
+  const pathPart = i<0?raw:raw.slice(0,i), queryPart = i<0?'':raw.slice(i+1);
+  const seg = pathPart.split('/').filter(Boolean);
+  return { view: seg[0] || 'usage', id: seg[1] ? decodeURIComponent(seg[1]) : null,
+           sub: seg[2] || null,
+           q: new URLSearchParams(queryPart) };
+}
+function hrefWith(r, ch){
+  const q = new URLSearchParams(r.q);
+  for(const [k,v] of Object.entries(ch)){
+    if(v==null || v==='') q.delete(k); else q.set(k, v); }
+  const qs = q.toString();
+  return '#/'+r.view+(r.id?'/'+encodeURIComponent(r.id):'')+(r.sub?'/'+r.sub:'')+(qs?'?'+qs:'');
+}
+function go(hash){ location.hash = hash; }      // pushes a history entry
+function replace(hash){                          // no extra history entry
+  history.replaceState(null, '', '#'+hash.replace(/^#/, ''));
+}
+
+const VIEWS = { usage:vUsage, users:vUsers, keys:vKeys,
+                requests:vRequests, sessions:vSession, pricing:vPricing,
+                audit:vAudit, maintenance:vMaintenance };
+
+async function route(){
+  if(!S.key) return;
+  const r = parseHash();
+  document.querySelectorAll('#nav a').forEach(a=>
+    a.classList.toggle('on', a.getAttribute('href') === '#/'+r.view));
+  const el = document.getElementById('view');
+  el.innerHTML = '<p class="muted">Loading…</p>';
+  const fn = VIEWS[r.view] || vUsage;
+  try { await fn(el, r); }
+  catch(e){ el.innerHTML = '<div class="card"><pre>'+h(e.message)+'</pre></div>'; }
+}
+window.addEventListener('hashchange', route);
+
+// -------------------------------------------------------------------- gate
+function gate(err){
+  document.getElementById('app').hidden = true;
+  const g = document.getElementById('gate'); g.hidden = false;
+  document.getElementById('gateErr').textContent = err || '';
+}
+async function login(){
+  S.key = document.getElementById('gateKey').value.trim();
+  try{
+    await api('/stats?hours=1');
+    sessionStorage.setItem('ak', S.key);
+    document.getElementById('gate').hidden = true;
+    document.getElementById('app').hidden = false;
+    route();
+  }catch(e){ gate('Key rejected.'); }
+}
+
+// ------------------------------------------------------------------- usage
+const LINKS = {key:'links', label:'', cls:'nw', cell:x=>`<a href="#/requests?key=${x.key_id}">requests</a>
+  · <a href="#/sessions?key=${x.key_id}">sessions</a>`};
+async function vUsage(el, r){
+  const hours = r.q.get('hours') || '24';
+  const d = await api('/stats?hours='+encodeURIComponent(hours));
+  const t = d.totals;
+  const tot = {inp:t.in_tok, cached:t.cached_tok, out:t.out_tok, cost:t.cost};
+  const per = d.per_key.map(k=>normAgg(k, {key_id:k.id, key_prefix:k.prefix,
+    key_label:k.label, count:k.reqs, inp:k.in_tok, cached:k.cached_tok,
+    out:k.out_tok, ttft:k.avg_ttft}));
+  const fly = (d.inflight||[]).map(k=>({...k, key_id:k.id}));
+  el.innerHTML = `
+  <div class="card">
+    <div class="head"><h2>Last ${h(hours)} h</h2>
+      <select onchange="go('/usage?hours='+this.value)">
+        ${[1,6,24,168,720].map(x=>`<option value="${x}" ${x==hours?'selected':''}>
+          ${x} h</option>`).join('')}
+      </select></div>
+    ${tiles(tot, ['in','cached','hit','out','cost'],
+      [['Requests', n(t.reqs)], ['Capture store', bytes(d.blobs.bytes)]])}
+  </div>
+  ${fly.length?`<div class="card"><h2>In flight now</h2>${table(r,
+    ['who', {key:'inflight', label:'Requests', num:1, cell:x=>n(x.inflight), val:x=>x.inflight}],
+    fly)}</div>`:''}
+  <div class="card"><h2>Per key</h2>
+    ${table(r, ['who','status','count','in','cached','hit','out',
+      {c:'ttft', label:'Avg TTFT'}, 'cost', LINKS], per,
+      {sort:'cost', empty:'No traffic in this window.'})}
+    <p class="muted small">${COST_NOTE}</p>
+  </div>`;
+}
+
+// ------------------------------------------------------------------- users
+let _users=[];
+async function vUsers(el, r){
+  _users = await api('/users');
+  const rows = _users.map(u=>({...u, ts:u.created_at,
+    status_html:u.disabled?'<span class="pill bad">disabled</span>':'<span class="pill ok">active</span>',
+    status_val:u.disabled?1:0}));
+  el.innerHTML = `
+  <div class="card"><h2>New user</h2>
+    <div class="row">
+      <div><label>Name</label><input id="un" placeholder="name"></div>
+      <div><label>Email</label><input id="ue"></div>
+      <div><label>Note</label><input id="uo"></div>
+      <button class="act" onclick="addUser()">Create</button>
+    </div>
+  </div>
+  <div class="card"><h2>Users</h2>
+  <div id="useredit"></div>
+  ${table(r, [
+    {key:'name', label:'Name', cell:x=>h(x.name), val:x=>x.name},
+    {c:'ts', label:'Created'},
+    'status',
+    {key:'keys', label:'Active keys', num:1,
+     cell:x=>`<a href="#/keys?user=${x.id}">${n(x.active_keys)}</a>`, val:x=>x.active_keys},
+    {key:'email', label:'Email', cell:x=>h(x.email||''), val:x=>x.email},
+    {key:'note', label:'Note', cls:'muted', cell:x=>h(x.note||''), val:x=>x.note},
+    {key:'act', label:'', cls:'nw', cell:x=>`<button class="act" onclick="editUser(${x.id})">Edit</button>
+      <button class="act" onclick="toggleUser(${x.id},${x.disabled?0:1})">
+        ${x.disabled?'Enable':'Disable'}</button>
+      <button class="act danger" onclick="delUser(${x.id})">Delete</button>
+      <a class="act" href="#/keys?user=${x.id}">Keys</a>
+      <a class="act" href="#/requests?user=${x.id}">Requests</a>`},
+  ], rows, {sort:'ts', empty:'None yet.'})}</div>`;
+}
+function editUser(id){
+  const u=_users.find(x=>x.id===id); if(!u) return;
+  document.getElementById('useredit').innerHTML=`
+    <div class="card">
+      <h2 style="margin-top:0">Edit ${h(u.name)}</h2>
+      <div class="row">
+        <div><label>Name</label><input id="en" value="${h(u.name)}"></div>
+        <div><label>Email</label><input id="ee" value="${h(u.email||'')}"></div>
+        <div><label>Note</label><input id="eu" value="${h(u.note||'')}" style="min-width:280px"></div>
+        <button class="act" onclick="saveUser(${id})">Save</button>
+        <button class="act" onclick="document.getElementById('useredit').innerHTML=''">Cancel</button>
+        <span id="usermsg" class="muted"></span>
+      </div>
+    </div>`;
+  document.getElementById('useredit').scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+async function saveUser(id){
+  const val=i=>document.getElementById(i).value.trim();
+  try{
+    await api('/users/'+id,{method:'PATCH',body:JSON.stringify({
+      name:val('en'), email:val('ee')||null, note:val('eu')||null})});
+    route();
+  }catch(e){ document.getElementById('usermsg').textContent=errText(e); }
+}
+// The API answers {"error": "..."}; show that rather than the raw JSON.
+function errText(e){ try{ return JSON.parse(e.message).error||e.message; }catch(_){ return e.message; } }
+async function addUser(){
+  const name=document.getElementById('un').value.trim();
+  if(!name) return;
+  await api('/users',{method:'POST',body:JSON.stringify({name,
+    email:document.getElementById('ue').value.trim(),
+    note:document.getElementById('uo').value.trim()})});
+  route();
+}
+async function toggleUser(id,d){ await api('/users/'+id,{method:'PATCH',
+  body:JSON.stringify({disabled:d})}); route(); }
+async function delUser(id){
+  const u=_users.find(x=>x.id===id); if(!u) return;
+  if(!confirm('Delete '+u.name+'? Their keys stop working immediately. '+
+              'Usage history is kept.')) return;
+  await api('/users/'+id,{method:'DELETE'}); route();
+}
+
+// -------------------------------------------------------------------- keys
+let _keys=[];
+function keyState(k){
+  if(k.revoked_at) return ['<span class="pill bad">revoked</span>', 3];
+  if(k.expires_at && k.expires_at*1000<Date.now()) return ['<span class="pill warn">expired</span>', 2];
+  return [`<span class="pill ok">active</span>${k.expires_at?
+    ` <span class="muted small" title="${tsAbs(k.expires_at)}">until ${tsAbs(k.expires_at).slice(0,10)}</span>`:''}`, 1];
+}
+async function vKeys(el, r){
+  const [ks,us]=await Promise.all([api('/keys'),api('/users')]);
+  _keys=ks;
+  // Revoked keys pile up and say nothing about current access, so they are
+  // one click away instead of in the way.
+  const showRevoked = r.q.get('revoked') === '1';
+  const user = r.q.get('user');
+  const mine = ks.filter(k=>!user||String(k.user_id)===user);
+  const nRevoked = mine.filter(k=>k.revoked_at).length;
+  const rows = mine.filter(k=>showRevoked||!k.revoked_at).map(k=>{ const [sh,sv]=keyState(k); return {...k, key_id:k.id,
+    key_prefix:k.prefix, key_label:k.label, ts:k.last_used, count:k.requests,
+    inp:k.in_tokens, cached:k.cached_tokens, out:k.out_tokens,
+    status_html:sh, status_val:sv}; });
+  el.innerHTML = `
+  <div class="card"><h2>New key</h2>
+    <div class="grid">
+      <div><label>User</label><select id="ku">
+        ${us.map(u=>`<option value="${u.id}"${String(u.id)===user?' selected':''}>${h(u.name)}</option>`).join('')}</select></div>
+      <div><label>Label</label><input id="kl" placeholder="laptop"></div>
+      <div><label>Expires in (days)</label><input id="kd" type="number" placeholder="never"></div>
+      <div><label>Concurrency</label><input id="kc" type="number" placeholder="∞" value="1"></div>
+      <div><label>Requests/min</label><input id="kr" type="number" placeholder="∞"></div>
+      <div><label>Input/day</label><input id="ki" type="number" placeholder="∞"></div>
+      <div><label>Output/day</label><input id="ko" type="number" placeholder="∞"></div>
+      <div><label>Capture bodies</label><select id="kb">
+        <option value="1" selected>yes</option><option value="0">no</option></select></div>
+    </div>
+    <div style="margin-top:10px"><button class="act" onclick="addKey()">Create key</button></div>
+    ${helpBox(`A concurrency of 1 per person is a safe default for a single-GPU
+      engine: it serves a handful of sequences and its KV pool holds only a few
+      long contexts, so two long conversations at once already start evicting
+      each other.`)}
+    <div id="newkey"></div>
+  </div>
+  <div class="card"><div class="head"><h2>Keys · ${usd(sumCost(mine.map(k=>k.cost)).usd)} all time</h2>
+    <select data-param="user"><option value="">all users</option>${us.map(u=>
+      `<option value="${u.id}"${String(u.id)===user?' selected':''}>${h(u.name)}</option>`).join('')}</select>
+    ${nRevoked?`<a class="act" href="${hrefWith(r,{revoked:showRevoked?null:'1'})}">${
+      showRevoked?'Hide':'Show'} ${nRevoked} revoked</a>`:''}</div>
+  <div id="keyedit"></div>
+  ${table(r, ['who', {c:'ts', label:'Last used'}, 'status', 'count',
+    'in','cached','hit','out','cost',
+    {key:'limits', label:'Limits', cls:'muted small', cell:k=>[
+         k.max_concurrency?'conc '+k.max_concurrency:null,
+         k.max_rpm?k.max_rpm+'/min':null,
+         k.max_input_tokens_day?'in '+n(k.max_input_tokens_day)+'/d':null,
+         k.max_output_tokens_day?'out '+n(k.max_output_tokens_day)+'/d':null,
+         k.capture_bodies?null:'no capture'
+        ].filter(Boolean).join(' · ')||'none'},
+    {key:'created', label:'Created', cls:'muted', cell:k=>ts(k.created_at), val:k=>k.created_at},
+    {key:'act', label:'', cls:'nw', cell:k=>`${k.revoked_at
+        ?`<button class="act danger" onclick="delKey(${k.id})">Delete</button>`
+        :`<button class="act" onclick="editKey(${k.id})">Edit</button>
+        <button class="act danger" onclick="revoke(${k.id})">Revoke</button>`}
+      <a class="act" href="#/requests?key=${k.id}">Requests</a>`},
+  ], rows, {sort:'ts', empty:'None yet.'})}
+  <p class="muted small">${COST_NOTE}</p></div>`;
+}
+async function addKey(){
+  const g=id=>{const x=document.getElementById(id).value.trim();return x?Number(x):null;};
+  const d=await api('/keys',{method:'POST',body:JSON.stringify({
+    user_id:Number(document.getElementById('ku').value),
+    label:document.getElementById('kl').value.trim()||null,
+    expires_days:g('kd'), max_concurrency:g('kc'), max_rpm:g('kr'),
+    max_input_tokens_day:g('ki'), max_output_tokens_day:g('ko'),
+    capture_bodies:Number(document.getElementById('kb').value)})});
+  document.getElementById('newkey').innerHTML=
+    `<div class="keyout"><div class="k muted">Copy it now: it is never shown again.</div>
+     <code>${h(d.key)}</code> ${copyBtn(d.key)}</div>`;
+}
+async function delKey(id){
+  const k=_keys.find(x=>x.id===id); if(!k) return;
+  if(!confirm(`Delete the revoked key ${k.label||k.prefix+'…'}? Its requests stay in the log under ${k.user_name}.`)) return;
+  try{ await api('/keys/'+id,{method:'DELETE'}); route(); }
+  catch(e){ alert(errText(e)); }
+}
+async function revoke(id){
+  if(!confirm('Revoke this key? It stops working immediately.')) return;
+  await api('/keys/'+id+'/revoke',{method:'POST'}); route();
+}
+function editKey(id){
+  const k=_keys.find(x=>x.id===id); if(!k) return;
+  const v=x=>x==null?'':x;
+  document.getElementById('keyedit').innerHTML=`
+    <div class="card">
+      <h2 style="margin-top:0">Edit <code>${h(k.prefix)}…</code>${k.label?' '+h(k.label):''}</h2>
+      <div class="grid">
+        <div><label>Label</label><input id="el" value="${h(k.label)}"></div>
+        <div><label>Concurrency</label><input id="ec" type="number" placeholder="∞" value="${v(k.max_concurrency)}"></div>
+        <div><label>Requests/min</label><input id="er" type="number" placeholder="∞" value="${v(k.max_rpm)}"></div>
+        <div><label>Input/day</label><input id="ei" type="number" placeholder="∞" value="${v(k.max_input_tokens_day)}"></div>
+        <div><label>Output/day</label><input id="eo" type="number" placeholder="∞" value="${v(k.max_output_tokens_day)}"></div>
+        <div><label>Capture bodies</label><select id="eb">
+          <option value="1"${k.capture_bodies?' selected':''}>yes</option>
+          <option value="0"${k.capture_bodies?'':' selected'}>no</option></select></div>
+      </div>
+      <div style="margin-top:10px">
+        <button class="act" onclick="saveKey(${id})">Save</button>
+        <button class="act" onclick="document.getElementById('keyedit').innerHTML=''">Cancel</button>
+      </div>
+      <p class="muted small">Edits apply on the next request — the gateway reads
+        the row each time and caches nothing. Empty = unlimited. The key keeps
+        working throughout; this never touches the secret.</p>
+    </div>`;
+  document.getElementById('keyedit').scrollIntoView({behavior:'smooth',block:'nearest'});
+}
+async function saveKey(id){
+  const g=i=>{const x=document.getElementById(i).value.trim();return x===''?null:Number(x);};
+  const lbl=document.getElementById('el').value.trim();
+  await api('/keys/'+id,{method:'PATCH',body:JSON.stringify({
+    label:lbl||null,
+    max_concurrency:g('ec'), max_rpm:g('er'),
+    max_input_tokens_day:g('ei'), max_output_tokens_day:g('eo'),
+    capture_bodies:Number(document.getElementById('eb').value)})});
+  route();
+}
+
+// ---------------------------------------------------------------- requests
+const REQUEST_SORTS = ['id','ts','user','model','path','status','in','cached',
+                       'hit','out','ttft','total','stop','session'];
+async function vRequests(el, r){
+  // Detail is its own route, so a reload keeps you on the request you opened.
+  if(r.id) return vRequestDetail(el, r.id, r.sub || 'conversation');
+  rememberList('requests');
+  const limit = Number(r.q.get('limit')) || PAGE;
+  const p = new URLSearchParams();
+  const map = {key:'key_id', user:'user_id', model:'model', path:'path',
+               status:'status', slow:'slow_ms', session:'session', sort:'sort', dir:'dir'};
+  for(const [k,v] of Object.entries(map)) if(r.q.get(k)) p.set(v, r.q.get(k));
+  p.set('limit', limit);
+  const [bar, d] = await Promise.all([
+    filterBar(r, ['user','key','model','path','status','slow']), api('/requests?'+p)]);
+  const rows = d.rows.map(normReq);
+  el.innerHTML = `${bar}
+  ${r.q.get('session')?`<p class="muted">Session ${sidHtml(r.q.get('session'))}
+    <a class="act" href="${hrefWith(r,{session:null})}">all sessions</a></p>`:''}
+  <div class="card"><h2>Requests (${rows.length}${d.more?'+':''})</h2>
+  ${table(r, ['id','ts','who','model','path','status','in','cached','hit','out',
+              'ttft','total','cost','stop','session'], rows,
+          {server:REQUEST_SORTS, sort:'id'})}
+  ${moreLink(r, d, limit)}</div>`;
+}
+
+// ---- request detail: three tabs ----------------------------------------
+// Conversation is what happened, Blocks is what the prefix is made of, and
+// Raw is the bytes. Each answers a question the other two cannot.
+const TABS = [['conversation','Conversation'], ['blocks','Blocks'], ['raw','Raw']];
+
+async function vRequestDetail(el, id, tab){
+  const d = await api('/requests/'+id);
+  const x = normReq(d);
+  const nres = (d.blocks||[]).reduce((n,b)=>n+((b.media||[]).length),0);
+  const panel = {conversation:paneConversation, blocks:paneBlocks, raw:paneRaw}[tab]
+                || paneConversation;
+  const parent = (d.error||'').match(/^for request (\d+)/);
+  const failure = d.error && !isNote(d.error) ? d.error.replace(/^for request \d+; /,'') : null;
+  el.innerHTML = `
+  <div class="card">
+    <div class="head"><h2>Request #${h(id)}</h2>${x.status_html}
+      ${backLink('requests','requests')}</div>
+    ${tiles(x, ['model','in','cached','hit','out','ttft','total','cost'],
+      [['Blocks', (d.blocks||[]).length], ['Resources', nres]])}
+    ${metaRow([['Time', ts(d.ts)], ['User · key', whoHtml(x)],
+      ['Path', `<code>${h(d.path)}</code>`], ['Session', sidHtml(d.session_id)],
+      ['Stop', h(d.stop_reason||'—')],
+      parent?['Classifier for', `<a href="#/requests/${parent[1]}">#${parent[1]}</a>`]:null,
+      d.client_ip?['Client', `<code>${h(d.client_ip)}</code>`]:null])}
+    ${failure?`<pre class="err">${h(failure)}</pre>`:''}
+  </div>
+  <div class="card" style="padding:8px 14px">
+    <nav style="margin:0">${TABS.map(([k,label])=>
+      `<a class="${k===tab?'on':''}" href="#/requests/${h(id)}/${k}">${label}</a>`).join('')}
+    </nav>
+  </div>
+  <div id="pane"></div>`;
+  document.getElementById('pane').innerHTML = panel(d);
+  loadResources(el);
+}
+
+// ---- pane: conversation -------------------------------------------------
+function paneConversation(d){
+  const msgs = (d.blocks||[]).filter(b => b.section !== 'tools');
+  const turns = msgs.map(b => {
+    const c = catOf(b);
+    const label = b.kind === 'input_audio' ? 'audio'
+      : {system:'system', user:'user', assistant:'assistant',
+         tooluse:'tool call', toolresult:'tool result',
+         thinking:'thinking', media:'image'}[c] || c;
+    const mono = (c === 'tooluse' || c === 'toolresult');
+    // Images render inside the turn they belong to, which is what retires
+    // the separate resources card.
+    const media = (b.media||[]).map(hh =>
+      `<span class="res" data-h="${hh}"><span class="muted">loading…</span></span>`).join('');
+    const body = media ? media
+      : `${h(b.preview||'')}${b.truncated?` <button class="tiny" data-on="0"
+           onclick="toggleTurn(this,'${b.hash}')">more</button>`:''}`;
+    return `<div class="turn t-${c}">
+      <h4>${label} <span class="muted" style="font-weight:400">· block ${b.idx}
+        · ${bytes(b.len)}</span></h4>
+      <div class="body${mono?' mono':''}">${body}</div>
+    </div>`;
+  }).join('');
+
+  // The model's own turn comes from the response: the request body cannot
+  // contain it, so without this the transcript stopped at the question.
+  const audio = (d.blocks||[]).some(b => b.kind === 'input_audio')
+                || (d.path||'').startsWith('/v1/audio/') || d.path === '/v1/realtime';
+  const spoken = d.response_media ? `<div class="turn fromresp t-assistant">
+      <h4>speech <span class="muted" style="font-weight:400">· response</span></h4>
+      <div class="body"><span class="res" data-h="${d.response_media}"><span class="muted">loading…</span></span></div></div>` : '';
+  const resp = (d.response_turns || []).map(r => {
+    const label = audio && r.kind === 'assistant' ? 'transcript'
+      : {assistant:'assistant', thinking:'thinking', tooluse:'tool call'}[r.kind] || r.kind;
+    return `<div class="turn fromresp t-${r.kind}">
+      <h4>${label} <span class="muted" style="font-weight:400">· response${
+        r.len>r.text.length?' · truncated at '+bytes(r.text.length)+' of '+bytes(r.len):''
+      }</span></h4>
+      <div class="body${r.kind==='tooluse'?' mono':''}">${h(r.text)}</div></div>`;
+  }).join('');
+
+  // Audio requests: the form fields (or the realtime session's input
+  // format) say how the audio was meant to be read.
+  const sk = d.skeleton || {};
+  const fields = sk.form ? Object.entries(sk.form)
+      : sk.realtime ? Object.entries(sk.realtime)
+      : d.path === '/v1/audio/speech' ? Object.entries(sk).filter(([k,v]) => v === null || typeof v !== 'object')
+      : [];
+  const meta = fields.length ? `<div class="turn t-system"><h4>${sk.form?'form':sk.realtime?'session':'request'}</h4>
+      <div class="body mono">${fields.map(([k,v])=>h(k+'='+(Array.isArray(v)?v.join(','):v))).join('  ·  ')}</div></div>`
+    : '';
+  if(!turns && !resp && !spoken)
+    return '<div class="card muted">No body captured for this request.</div>';
+  if(audio)
+    return `<div class="card"><h2>Audio</h2>${meta}${turns}${resp}${spoken}</div>`;
+  return `<div class="card"><h2>Conversation</h2>
+    ${helpBox(`Every request carries the whole
+      conversation so far, so this is the transcript as the model received it.
+      The model's own reply is reassembled from the response and marked with a
+      dashed rule. Tool definitions live in the Blocks tab.`)}
+    ${turns}${resp}</div>`;
+}
+
+async function toggleTurn(btn, hash){
+  const body = btn.parentElement;
+  if(btn.dataset.on === '1'){
+    body.textContent = btn.dataset.prev; body.appendChild(btn);
+    btn.textContent = 'more'; btn.dataset.on = '0'; return;
+  }
+  btn.disabled = true; btn.textContent = '…';
+  try{
+    let txt = blockCache.get(hash);
+    if(txt === undefined){
+      const r = await fetch('/api/blob/'+hash, {headers:{'x-admin-key':S.key}});
+      if(!r.ok) throw new Error(r.status);
+      txt = prettyBlock(await r.text());
+      blockCache.set(hash, txt);
+    }
+    btn.dataset.prev = body.textContent.replace(/\s*more$/, '');
+    body.textContent = txt; body.appendChild(btn);
+    btn.textContent = 'less'; btn.dataset.on = '1';
+  }catch(e){ btn.textContent = 'unavailable'; }
+  finally{ btn.disabled = false; }
+}
+
+// ---- pane: blocks -------------------------------------------------------
+function paneBlocks(d){
+  const bl = d.blocks || [];
+  if(!bl.length) return '<div class="card muted">No body captured.</div>';
+  return `<div class="card"><h2>Blocks</h2>
+  ${helpBox(`Every block, tool definitions
+    included, with the index the session view's divergence column refers to
+    and the size each one costs in the capture store.`)}
+  ${legend(new Set(bl.map(catOf)))}
+  <table><thead><tr><th>#</th><th>What</th><th>Role</th><th>Kind</th>
+    <th class="num">Size</th><th>Content</th></tr></thead><tbody>
+  ${bl.map(b=>{const c=catOf(b);return `<tr class="blk b-${c}">
+    <td class="num">${b.idx}</td><td>${catPill(c)}</td>
+    <td class="muted">${h(b.role||b.section||'')}</td>
+    <td class="muted">${h(b.kind||'')}</td><td class="num">${bytes(b.len)}</td>
+    <td><pre style="max-height:150px;margin:0">${h(b.preview||'')}</pre>
+      ${b.truncated?`<button class="tiny" data-on="0"
+        onclick="toggleBlock(this,'${b.hash}')">show full (${bytes(b.len)})</button>`:''}</td>
+  </tr>`}).join('')}
+  </tbody></table></div>`;
+}
+
+// ---- pane: raw ----------------------------------------------------------
+function paneRaw(d){
+  return `<div class="card"><h2>Request body</h2>
+    ${helpBox(`Reassembled from the block store,
+      exactly as the client sent it.`)}
+    <button class="tiny" onclick="loadRawRequest(this,${d.id})">load</button>
+    <pre style="margin-top:8px"></pre></div>
+  <div class="card"><h2>Response payload${
+      d.response_len?` <span class="muted">(${bytes(d.response_len)})</span>`:''}</h2>
+    ${helpBox(`The bytes as they came back. This
+      is what the Conversation tab is decoded from, and the place to look when
+      that decoding misses something.`)}
+    <pre>${h(d.response||(d.response_media?'(audio: played in the Conversation tab)':'(nothing captured)'))}</pre>
+    ${d.response_len>(d.response||'').length?`<button class="tiny"
+      onclick="loadFullResponse(this,'${d.response_hash}')">load full</button>`:''}
+    </div>`;
+}
+
+async function loadRawRequest(btn, id){
+  btn.disabled = true; btn.textContent = 'loading…';
+  try{
+    const d = await api('/requests/'+id+'/raw');
+    btn.parentElement.querySelector('pre').textContent = JSON.stringify(d, null, 1);
+    btn.remove();
+  }catch(e){ btn.textContent = 'unavailable'; btn.disabled = false; }
+}
+
+// Resources are fetched with the admin header and turned into object URLs, so
+// the key never travels in a URL, a referrer or a history entry.
+async function loadResources(root){
+  for(const slot of root.querySelectorAll('.res')){
+    const hh=slot.dataset.h;
+    try{
+      const r=await fetch('/api/blob/'+hh,{headers:{'x-admin-key':S.key}});
+      if(!r.ok) throw new Error(r.status);
+      const blob=await r.blob();
+      const url=URL.createObjectURL(blob);
+      if(blob.type.startsWith('audio/') || blob.type.startsWith('video/')){
+        const au=document.createElement('audio');
+        au.controls=true; au.preload='metadata'; au.src=url;
+        au.style.width='100%';
+        const a=document.createElement('a');
+        a.className='act'; a.href=url; a.download=hh.slice(0,12);
+        a.textContent='download '+blob.type+' ('+bytes(blob.size)+')';
+        const wrap=document.createElement('div');
+        wrap.append(au, a);
+        slot.replaceWith(wrap);
+      }else if(blob.type.startsWith('image/')){
+        const img=document.createElement('img');
+        img.className='shot'; img.src=url; img.alt='resource '+hh.slice(0,8);
+        slot.replaceWith(img);
+      }else{
+        const a=document.createElement('a');
+        a.className='act'; a.href=url; a.download=hh.slice(0,12);
+        a.textContent='download '+(blob.type||'file')+' ('+bytes(blob.size)+')';
+        slot.replaceWith(a);
+      }
+    }catch(e){ slot.innerHTML='<span class="muted">resource unavailable</span>'; }
+  }
+}
+
+// A block's contents are fetched only when it is opened, and kept so that
+// reopening is free. The detail call carries previews only.
+const blockCache = new Map();
+
+function prettyBlock(raw){
+  let o;
+  try{ o = JSON.parse(raw); }catch(e){ return raw; }
+  if(o && typeof o === 'object' && !Array.isArray(o)){
+    // Show the text of a text-ish block as real text: the JSON form escapes
+    // every newline, which makes a long prompt unreadable.
+    const main = ['text','thinking','content'].find(k=>typeof o[k]==='string');
+    if(main){
+      const rest = Object.fromEntries(Object.entries(o).filter(([k])=>k!==main));
+      const head = Object.keys(rest).length ? JSON.stringify(rest)+'\n\n' : '';
+      return head + o[main];
+    }
+  }
+  return JSON.stringify(o, null, 1);
+}
+
+async function toggleBlock(btn, hash){
+  const pre = btn.parentElement.querySelector('pre');
+  if(btn.dataset.on === '1'){
+    pre.textContent = btn.dataset.prev;
+    pre.classList.remove('open');
+    btn.textContent = 'show full'; btn.dataset.on = '0';
+    return;
+  }
+  btn.disabled = true; const was = btn.textContent; btn.textContent = 'loading…';
+  try{
+    let txt = blockCache.get(hash);
+    if(txt === undefined){
+      const r = await fetch('/api/blob/'+hash, {headers:{'x-admin-key':S.key}});
+      if(!r.ok) throw new Error('HTTP '+r.status);
+      txt = prettyBlock(await r.text());
+      blockCache.set(hash, txt);
+    }
+    btn.dataset.prev = pre.textContent;
+    pre.textContent = txt;
+    pre.classList.add('open');
+    btn.textContent = 'collapse'; btn.dataset.on = '1';
+  }catch(e){
+    btn.textContent = 'unavailable'; setTimeout(()=>btn.textContent = was, 1500);
+  }finally{ btn.disabled = false; }
+}
+
+async function loadFullResponse(btn, hash){
+  btn.disabled = true; btn.textContent = 'loading…';
+  try{
+    const r = await fetch('/api/blob/'+hash, {headers:{'x-admin-key':S.key}});
+    const txt = await r.text();
+    btn.parentElement.querySelector('pre').textContent = txt;
+    btn.remove();
+  }catch(e){ btn.textContent = 'unavailable'; btn.disabled = false; }
+}
+
+// ---------------------------------------------------------------- sessions
+const SESSION_SORTS = ['ts','started','session','model','turns','status','in',
+                       'cached','hit','out','ttft','max_ttft','duration'];
+async function vSessionList(el, r){
+  rememberList('sessions');
+  const limit = Number(r.q.get('limit')) || PAGE;
+  const p = new URLSearchParams();
+  const map = {key:'key_id', user:'user_id', model:'model', status:'status',
+               cold:'cold', sort:'sort', dir:'dir'};
+  for(const [k,v] of Object.entries(map)) if(r.q.get(k)) p.set(v, r.q.get(k));
+  p.set('limit', limit);
+  const [bar, d] = await Promise.all([
+    filterBar(r, ['user','key','model','status','cold']), api('/sessions?'+p)]);
+  const rows = d.rows.map(s=>normAgg(s, {sid:s.session_id, ts:s.last_ts,
+    count:s.turns, inp:s.in_tok, cached:s.cached_tok, cwrite:s.cwrite_tok,
+    out:s.out_tok, ttft:s.avg_ttft}));
+  el.innerHTML=`${bar}
+  <div class="card"><h2>Sessions (${rows.length}${d.more?'+':''}) ·
+    ${usd(sumCost(rows.map(s=>s.cost)).usd)}</h2>
+  ${helpBox(`Hit is cached ÷ (cached + input) across the whole session: the
+    cheap, independent measure of whether it held on to its prefix. A
+    multi-turn session sitting low is the one to open: something in the
+    prompt changed early on every turn and forced a full re-prefill.`)}
+  ${table(r, ['session', {c:'ts', label:'Last activity'}, 'who', 'model', 'status',
+    {c:'count', label:'Turns', sort:'turns'}, 'in','cached','hit','out',
+    {c:'ttft', label:'Avg TTFT'},
+    {key:'max_ttft', label:'Max TTFT', num:1, cell:x=>ms(x.max_ttft), val:x=>x.max_ttft},
+    'cost',
+    {key:'duration', label:'Duration', num:1, cls:'muted', cell:x=>dur(x.duration_s), val:x=>x.duration_s},
+    {key:'started', label:'Started', cls:'muted', cell:x=>ts(x.first_ts), val:x=>x.first_ts},
+  ], rows, {server:SESSION_SORTS, sort:'ts', empty:'No sessions here.'})}
+  ${moreLink(r, d, limit)}
+  <p class="muted small">${COST_NOTE}</p></div>`;
+}
+
+let _sessionCols = 0;
+async function vSession(el, r){
+  if(!r.id) return vSessionList(el, r);
+  const d = await api('/sessions/'+encodeURIComponent(r.id));
+  const turns = d.turns.map(t=>({...normReq(t), thread:t.thread, tools:t.tools,
+    blocks:t.blocks, reused:t.reused_pct, at:t.diverges_at, vs:t.compared_to}));
+  const sum = k => turns.reduce((a,t)=>a+(t[k]||0),0);
+  const tt = turns.filter(t=>t.ttft!=null);
+  const errors = turns.filter(t=>!t.denied && t.status_val>=2).length;
+  const denied = turns.filter(t=>t.denied).length;
+  const models = [...new Set(turns.map(t=>t.model).filter(Boolean))];
+  const who = [...new Set(turns.map(t=>whoHtml(t)))];
+  const first = turns.length?turns[0].ts:null, last = turns.length?turns[turns.length-1].ts:null;
+  const agg = {model:models.length===1?models[0]:(models.length?models.length+' models':null),
+    inp:sum('inp'), cached:sum('cached'), out:sum('out'), cost:d.cost,
+    ttft:tt.length?Math.round(tt.reduce((a,t)=>a+t.ttft,0)/tt.length):null,
+    ttft_label:'Avg TTFT'};
+  const cols = ['id','ts', ...(who.length>1?['who']:[]), 'model','status',
+    'in','cached','hit','out','ttft','total','cost','stop',
+    {key:'thread', label:'Thread', num:1, title:'Requests that share their first block',
+     cell:x=>x.thread==null?'—':'<span class="pill">'+x.thread+'</span>', val:x=>x.thread},
+    {key:'tools', label:'Tools', num:1, cell:x=>!x.blocks?'—':x.tools, val:x=>x.tools},
+    {key:'blocks', label:'Blocks', num:1, cell:x=>!x.blocks?'—':n(x.blocks), val:x=>x.blocks},
+    {key:'reused', label:'Reused', num:1,
+     title:'Share of the previous request of the same thread kept as prefix, and the first block that differs',
+     cell:x=>!x.blocks?'—':x.reused==null?'<span class="muted">first of thread</span>':
+      `<span class="pill ${x.reused>=99.9?'ok':(x.reused>=80?'warn':'bad')}">${x.reused}%</span>
+       <span class="muted">@${x.at}</span>`, val:x=>x.reused},
+    {key:'vs', label:'vs', num:1, cls:'muted', title:'The request this one is compared with',
+     cell:x=>x.vs?`<a href="#/requests/${x.vs}">#${x.vs}</a>`:'—', val:x=>x.vs},
+    {key:'diff', label:'', cell:x=>x.vs?`<button class="act" data-diff="${x.vs},${x.id}">diff</button>`:''},
+  ];
+  _sessionCols = cols.length;
+  el.innerHTML=`<div class="card">
+    <div class="head"><h2>Session</h2>${sidHtml(r.id)} ${aggStatus(errors, denied)[0]}
+      ${backLink('sessions','sessions')}</div>
+    ${tiles(agg, ['model','in','cached','hit','out','ttft','cost'],
+      [['Turns', n(turns.length)], ['Threads', n(d.threads)],
+       ['Duration', dur(first&&last?Math.round(last-first):null)]])}
+    ${metaRow([['Started', ts(first)], ['Last activity', ts(last)],
+      ['User · key', who.join(', ')||'—'],
+      ['Requests', `<a href="#/requests?session=${encodeURIComponent(r.id)}">open in Requests</a>`]])}
+  </div>
+  <div class="card"><h2>Turns</h2>
+  ${helpBox(`One session id covers more than one thread: the conversation
+    carries the full tool set, while Claude Code's auxiliary calls carry none
+    and are interleaved with it. Each thread is measured against its own
+    previous request, never against the neighbouring row. <em>Reused</em> is
+    how much of that request's prefix this one kept, so 100% means every
+    earlier block was reused — the healthy append-only case. Anything well
+    below that is a re-prefill, and the Cached column is the independent check
+    on it. <em>diff</em> opens the first differing blocks under the row.`)}
+  ${table(r, cols, turns, {sort:'id', rowAttrs:x=>`data-row="${x.id}"`,
+    empty:'No requests in this session.'})}
+  <p class="muted small">${COST_NOTE}</p></div>`;
+}
+
+// The diff opens under the row it belongs to; a second click closes it.
+document.addEventListener('click', async e=>{
+  const b = e.target.closest('[data-diff]'); if(!b) return;
+  const tr = b.closest('tr');
+  const open = tr.nextElementSibling;
+  if(open && open.classList.contains('diffrow')){ open.remove(); b.textContent='diff'; return; }
+  const [a, c] = b.dataset.diff.split(',');
+  b.disabled = true;
+  try{
+    const d = await api(`/diff?a=${a}&b=${c}`);
+    const row = document.createElement('tr'); row.className = 'diffrow';
+    row.innerHTML = `<td colspan="${_sessionCols}">
+      <p><strong>#${h(a)} → #${h(c)}</strong> · blocks ${d.blocks_a} → ${d.blocks_b} ·
+        first divergence: <strong>${d.first_divergence==null?'none':'block '+d.first_divergence}</strong></p>
+      ${(d.detail||[]).map(x=>`<div style="margin-bottom:10px">
+        <div class="muted">block ${x.idx} ${
+          x.a?catPill(catOf(x.a)):(x.b?catPill(catOf(x.b)):'')}</div>
+        <div class="grid" style="grid-template-columns:1fr 1fr">
+          <pre>${h(x.a?x.a.preview:'(absent)')}</pre>
+          <pre>${h(x.b?x.b.preview:'(absent)')}</pre>
+        </div></div>`).join('')}</td>`;
+    tr.after(row); b.textContent='close';
+  }catch(err){ b.textContent='unavailable'; }
+  finally{ b.disabled = false; }
+});
+
+// ----------------------------------------------------------------- pricing
+// Edited as a whole and saved in one PUT, so the server never holds half of
+// an edit. _pricing is the working copy the inputs write into.
+let _pricing=null;
+async function vPricing(el){
+  _pricing=await api('/pricing');
+  renderPricing(el);
+}
+function renderPricing(el){
+  el=el||document.getElementById('view');
+  const d=_pricing;
+  const ruleName=id=>{const r=d.rules.find(x=>x.id===id);
+    return r?(r.label||r.pattern):null;};
+  const num=(i,f)=>`<input type="number" step="any" min="0" value="${d.rules[i][f]}"
+    onchange="_pricing.rules[${i}].${f}=Number(this.value)">`;
+  el.innerHTML=`
+  <div class="card"><h2>Pricing rules</h2>
+    ${helpBox(`USD per million tokens. Each
+      request is priced by the first rule, lowest priority number first, whose
+      pattern matches its model (glob: <code>*</code>, <code>?</code>,
+      <code>[ab]</code>). Changes apply to every figure, past traffic included,
+      as soon as they are saved.`)}
+    <table class="pricing"><thead><tr><th style="width:18%">Model pattern</th>
+      <th style="width:20%">Label</th><th class="num">Input</th>
+      <th class="num">Cache read</th><th class="num">Cache write</th>
+      <th class="num">Output</th><th class="num">Priority</th><th></th>
+    </tr></thead><tbody>
+    ${d.rules.map((r,i)=>`<tr>
+      <td><input value="${h(r.pattern)}" onchange="_pricing.rules[${i}].pattern=this.value"></td>
+      <td><input value="${h(r.label||'')}" onchange="_pricing.rules[${i}].label=this.value"></td>
+      <td>${num(i,'price_in')}</td><td>${num(i,'price_cache_read')}</td>
+      <td>${num(i,'price_cache_write')}</td><td>${num(i,'price_out')}</td>
+      <td><input type="number" step="1" value="${r.priority}"
+        onchange="_pricing.rules[${i}].priority=Number(this.value)"></td>
+      <td><button class="act danger" onclick="_pricing.rules.splice(${i},1);renderPricing()">Remove</button></td>
+    </tr>`).join('')||'<tr><td colspan="8" class="muted">No rules: every cost reads $0.</td></tr>'}
+    </tbody></table>
+    <div class="row" style="margin-top:10px">
+      <div><label>Add rule from</label><select id="preset">
+        <option value="">blank</option>
+        ${d.presets.map((p,i)=>`<option value="${i}">${h(p.label)} —
+          $${p.price_in} / $${p.price_out}</option>`).join('')}
+      </select></div>
+      <button class="act" onclick="addPricingRule()">Add rule</button>
+    </div>
+    <div style="margin-top:14px">
+      <label style="display:flex;gap:8px;align-items:center;text-transform:none;
+        letter-spacing:0;font-size:13px;color:var(--fg)">
+        <input type="checkbox" ${d.fresh_as_write?'checked':''}
+          onchange="_pricing.fresh_as_write=this.checked">
+        Bill uncached input at the cache-write rate</label>
+      <p class="muted small" style="margin:4px 0 0 24px">The local
+        engines cache prefixes on their own and report no writes. A metered API
+        bills the uncached part of a request that sets
+        <code>cache_control</code> — as Claude Code does — as a cache write, so
+        tick this for a closer estimate of that kind of client.</p>
+    </div>
+    <div style="margin-top:12px"><button class="act" onclick="savePricing()">Save</button>
+      <button class="act" onclick="route()">Discard changes</button>
+      <span id="pricingMsg" class="muted" style="margin-left:8px"></span></div>
+    ${helpBox(`Presets are list prices from October
+      2026; check them against the provider's pricing page. Cache writes are
+      the 5-minute rate (1.25× input). Haiku 5.5 doubles past 100K prompt
+      tokens, which a flat rate cannot express.`)}
+  </div>
+  <div class="card"><h2>Models in the log</h2>
+    <table><thead><tr><th>Model</th><th class="num">Requests</th>
+      <th class="num">Tokens</th><th>Last seen</th><th>Priced by</th></tr></thead><tbody>
+    ${d.models.map(m=>`<tr><td><code>${h(m.model)}</code></td>
+      <td class="num">${n(m.reqs)}</td><td class="num">${n(m.tokens)}</td>
+      <td class="muted">${ts(m.last_ts)}</td>
+      <td>${m.rule_id?h(ruleName(m.rule_id)):'<span class="pill warn">no rule — $0</span>'}</td>
+    </tr>`).join('')||'<tr><td colspan="5" class="muted">No traffic yet.</td></tr>'}
+    </tbody></table>
+    <p class="muted small">Matching as last saved; save to
+      refresh it after an edit.</p>
+  </div>`;
+}
+function addPricingRule(){
+  const v=document.getElementById('preset').value;
+  const p=v===''?{label:'',price_in:0,price_cache_read:0,price_cache_write:0,price_out:0}
+                :_pricing.presets[Number(v)];
+  _pricing.rules.push({pattern:'*', priority:100, ...p});
+  renderPricing();
+}
+async function savePricing(){
+  const msg=document.getElementById('pricingMsg');
+  try{
+    await api('/pricing',{method:'PUT',body:JSON.stringify({
+      rules:_pricing.rules, fresh_as_write:_pricing.fresh_as_write})});
+    _pricing=await api('/pricing'); renderPricing();
+    document.getElementById('pricingMsg').textContent='Saved.';
+  }catch(e){ msg.textContent=e.message; }
+}
+
+// ------------------------------------------------------------------- audit
+async function vAudit(el, r){
+  const a=await api('/audit');
+  el.innerHTML=`<div class="card"><h2>Management audit log</h2>
+  ${table(r, ['ts',
+    {key:'actor', label:'From', cell:x=>`<code>${h(x.actor)}</code>`, val:x=>x.actor},
+    {key:'action', label:'Action', cell:x=>h(x.action), val:x=>x.action},
+    {key:'detail', label:'Detail', cls:'muted', cell:x=>h(x.detail), val:x=>x.detail},
+  ], a, {sort:'ts', empty:'Nothing yet.'})}
+  <p class="muted small">The latest 200 actions.</p></div>`;
+}
+
+// ------------------------------------------------------------- maintenance
+// Jobs run in the background on the server; this page follows them by
+// polling while it is open.
+let _maintTimer=null;
+async function vMaintenance(el, r){
+  clearTimeout(_maintTimer);
+  const days = r.q.get('days') || '30';
+  const d = await api('/maintenance?days='+encodeURIComponent(days));
+  const st = d.storage, job = d.job, pv = d.preview;
+  const busy = job && job.running;
+  el.innerHTML=`
+  <div class="card"><h2>Storage</h2>
+    <div class="tiles">
+      ${[['Database', bytes(st.db_bytes)],
+         ['Free inside it', bytes(st.free_bytes)],
+         ['Blobs on disk', bytes(st.blob_disk_bytes)],
+         ['Blobs in the database', bytes(st.blob_inline_bytes)],
+         ['Requests', n(st.requests)],
+         ['Oldest', st.oldest_ts?tsAbs(st.oldest_ts).slice(0,10):'—']].map(([k,v])=>
+        `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}
+    </div>
+    ${helpBox(`Small blobs live inside the SQLite database and large ones as
+      files. Deleting rows does not shrink the database file: the space stays
+      inside it as free pages, reused by new data. ${st.incremental
+        ?'This database returns that space to the filesystem after each prune.'
+        :'This database predates automatic space return: compact it once (below) and every later prune gives the space back on its own.'}`)}
+  </div>
+  <div id="jobcard">${job?jobCard(job):''}</div>
+  <div class="card"><h2>Prune</h2>
+    <div class="row">
+      <div><label>Requests older than (days)</label>
+        <input id="pd" type="number" min="0" value="${h(days)}"
+          onchange="go(hrefWith(parseHash(),{days:this.value}))"></div>
+      <button class="act danger" onclick="startPrune()" ${busy||!pv.requests?'disabled':''}>Prune</button>
+    </div>
+    <p class="small">${pv.requests
+      ?`<strong>${n(pv.requests)}</strong> requests, from ${tsAbs(pv.oldest_ts)} to ${tsAbs(pv.newest_ts)}, and every block, image and audio file only they use.`
+      :'Nothing older than that.'}</p>
+    ${helpBox(`Runs in the background, a batch at a time, so the gateway keeps
+      serving meanwhile. Users, keys and pricing are untouched; blocks still used
+      by a newer request are kept. Each prune is recorded in the Audit log.`)}
+  </div>
+  ${!st.incremental?`<div class="card"><h2>Compact</h2>
+    <p class="small">Rewrites the database without its ${bytes(st.free_bytes)} of
+      free space and switches it to returning space after every prune, so this
+      is needed once. <strong>The gateway cannot log while it runs</strong>, and
+      requests wait for it: run it when nobody is using the gateway.</p>
+    <button class="act danger" onclick="startCompact()" ${busy?'disabled':''}>Compact now</button>
+  </div>`:''}`;
+  if(busy) pollJob();
+}
+// While a job runs only its card is redrawn; the page is rebuilt once, when
+// the job ends, so the storage figures and the preview catch up.
+function pollJob(){
+  clearTimeout(_maintTimer);
+  _maintTimer = setTimeout(async ()=>{
+    if(parseHash().view!=='maintenance') return;
+    let d;
+    try{ d = await api('/maintenance'); }catch(e){ return pollJob(); }
+    if(!d.job || !d.job.running) return route();
+    const slot = document.getElementById('jobcard');
+    if(slot) slot.innerHTML = jobCard(d.job);
+    pollJob();
+  }, 1000);
+}
+function jobCard(j){
+  const pct=(a,b)=>b?Math.round(a*100/b):0;
+  const bar=p=>`<div class="bar"><div style="width:${p}%"></div></div>`;
+  let body='';
+  if(j.kind==='prune'){
+    body=`<p class="small">Requests ${n(j.requests_deleted)} / ${n(j.requests_total)}
+      · blobs ${n(j.blobs_deleted)}${j.blobs_total!=null?' / '+n(j.blobs_total):''}
+      · ${bytes(j.bytes_freed)} freed${j.bytes_returned?' · '+bytes(j.bytes_returned)+' returned to disk':''}</p>
+      ${j.running?(j.phase==='scanning'?'<div class="bar indeterminate"><div></div></div>'
+        :bar(j.phase==='requests'?pct(j.requests_deleted,j.requests_total)
+        :j.phase==='blobs'?pct(j.blobs_deleted,j.blobs_total):100)):''}`;
+  }else{
+    body=`<p class="small">${bytes(j.db_bytes_before)}${j.db_bytes_after!=null?' → '+bytes(j.db_bytes_after):''}</p>
+      ${j.running?'<div class="bar indeterminate"><div></div></div>':''}`;
+  }
+  const state = j.error?`<span class="pill bad">failed</span>`
+    : j.running?`<span class="pill warn">${h(j.phase)}…</span>`:'<span class="pill ok">done</span>';
+  return `<div class="card"><div class="head"><h2>${j.kind==='prune'?'Prune':'Compact'}${
+    j.days!=null?' · older than '+j.days+' days':''}</h2>${state}
+    <span class="muted small">${ts(j.started_ts)}${j.finished_ts?' · took '+dur(Math.round(j.finished_ts-j.started_ts)):''}</span></div>
+    ${body}${j.error?`<pre class="err">${h(j.error)}</pre>`:''}</div>`;
+}
+async function startPrune(){
+  const days=Number(document.getElementById('pd').value);
+  if(!confirm('Prune requests older than '+days+' days? This cannot be undone.')) return;
+  try{ await api('/maintenance/prune',{method:'POST',body:JSON.stringify({days})}); }
+  catch(e){ alert(errText(e)); }
+  route();
+}
+async function startCompact(){
+  if(!confirm('Compact the database now? The gateway cannot log until it finishes.')) return;
+  try{ await api('/maintenance/compact',{method:'POST'}); }
+  catch(e){ alert(errText(e)); }
+  route();
+}
+
+// ------------------------------------------------------------------- start
+if(!location.hash) replace('/usage');
+const saved=sessionStorage.getItem('ak');
+if(saved){
+  S.key=saved;
+  api('/stats?hours=1').then(()=>{
+    document.getElementById('app').hidden=false; route();
+  }).catch(()=>gate());
+} else gate();
+</script>
+</body>
+</html>

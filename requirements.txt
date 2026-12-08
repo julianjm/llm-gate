@@ -1,0 +1,8 @@
+# Pinned: this sits in front of the whole stack, so an unattended minor bump
+# of the HTTP layer is not something to discover in production.
+starlette==0.41.3
+uvicorn==0.32.1
+httpx==0.28.1
+# wsproto serves /v1/realtime; websockets is the client towards the STT service.
+wsproto==1.3.2
+websockets==17.4
