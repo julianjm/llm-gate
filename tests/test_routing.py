@@ -27,7 +27,7 @@ class CleanPath(unittest.TestCase):
 
 class RouteFor(unittest.TestCase):
     def gw(self, **cfg):
-        base = {"vllm_base": "http://engine", "agentic_base": None,
+        base = {"engine_base": "http://engine", "agentic_base": None,
                 "stt_base": None, "tts_base": None}
         base.update(cfg)
         return gateway.Gateway(None, None, base)

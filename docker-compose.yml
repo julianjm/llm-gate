@@ -26,7 +26,7 @@ services:
       - ./data:/var/lib/llm-gate
     env_file:
       - .env
-    # Lets VLLM_BASE=http://host.docker.internal:8000 reach an engine that
+    # Lets ENGINE_BASE=http://host.docker.internal:8000 reach an engine that
     # runs on the Docker host itself.
     extra_hosts:
       - "host.docker.internal:host-gateway"

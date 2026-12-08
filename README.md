@@ -62,7 +62,7 @@ flowchart LR
     gw -- "/v1/messages, /v1/responses" --> agentic["AGENTIC_BASE<br/>(optional, else engine)"]
     gw -- "/v1/audio/transcriptions, /v1/realtime" --> stt["STT_BASE<br/>(optional)"]
     gw -- "/v1/audio/speech" --> tts["TTS_BASE<br/>(optional)"]
-    gw -- "everything else allowed" --> engine["VLLM_BASE<br/>(the engine)"]
+    gw -- "everything else allowed" --> engine["ENGINE_BASE<br/>(the engine)"]
 ```
 
 Both listeners run in one process. Under `DATA_DIR` they keep:
@@ -100,7 +100,7 @@ is sent as soon as it arrives.
 ```sh
 cp .env.example .env
 chmod 600 .env
-# set ADMIN_KEY (openssl rand -hex 32) and VLLM_BASE
+# set ADMIN_KEY (openssl rand -hex 32) and ENGINE_BASE
 mkdir -p data && sudo chown 10001:10001 data   # the container's user
 docker compose up -d --build
 ```
@@ -110,7 +110,7 @@ create a key for them, and give the key to their client:
 
 ```sh
 curl http://<host>:3032/v1/chat/completions \
-  -H "Authorization: Bearer sk-vllm-..." \
+  -H "Authorization: Bearer sk-gate-..." \
   -H "Content-Type: application/json" \
   -d '{"model": "current", "messages": [{"role": "user", "content": "Hi"}]}'
 ```
@@ -138,7 +138,7 @@ All settings are environment variables. `.env.example` documents each one.
 | Variable | Default | Purpose |
 |---|---|---|
 | `ADMIN_KEY` | required | Management credential, at least 16 characters |
-| `VLLM_BASE` | `http://localhost:8000` | The engine |
+| `ENGINE_BASE` | `http://localhost:8000` | The engine (`VLLM_BASE` is still read, with a warning) |
 | `AGENTIC_BASE` | unset (engine) | Upstream for `/v1/messages`, `/v1/responses`, `/v1/conversations` |
 | `STT_BASE`, `TTS_BASE` | unset (disabled) | Speech services |
 | `TRUSTED_PROXIES` | `127.0.0.1/32` | CIDRs whose `X-Forwarded-For` is believed |

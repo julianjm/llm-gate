@@ -118,9 +118,9 @@ REALTIME_CAPTURE_MAX = 64 * 1024 * 1024
 # picked up on the next request.
 SERVED_TTL_S = 10.0
 
-# Engine paths (VLLM_BASE). Each entry allows the path itself and anything
+# Engine paths (ENGINE_BASE). Each entry allows the path itself and anything
 # below it, never a longer name that merely starts the same way.
-VLLM_PREFIXES = (
+ENGINE_PREFIXES = (
     "/v1/chat/completions", "/v1/completions", "/v1/embeddings", "/v1/models",
     "/metrics", "/tokenize", "/detokenize", "/version", "/health", "/ping",
     "/v1/score", "/v1/rerank", "/pooling", "/classify",
@@ -193,7 +193,7 @@ def sha256_hex(s: str) -> str:
 
 def new_key() -> tuple[str, str, str]:
     """Return (full key, display prefix, hash). The full key is shown once."""
-    full = "sk-vllm-" + secrets.token_urlsafe(32)
+    full = "sk-gate-" + secrets.token_urlsafe(32)
     return full, full[:16], sha256_hex(full)
 
 
@@ -243,7 +243,7 @@ class Gateway:
     async def _engine_models(self) -> tuple[int, dict | None, bytes]:
         """The engine's own /v1/models: status, parsed body (None if not
         JSON) and raw bytes."""
-        r = await self.client.get(self.cfg["vllm_base"].rstrip("/") + "/v1/models",
+        r = await self.client.get(self.cfg["engine_base"].rstrip("/") + "/v1/models",
                                   timeout=10.0)
         try:
             data = r.json()
@@ -629,13 +629,13 @@ class Gateway:
         Default deny: unknown paths, and those whose upstream is not
         configured, are not forwarded."""
         if _under(path, AGENTIC_PREFIXES):
-            return self.cfg.get("agentic_base") or self.cfg["vllm_base"]
+            return self.cfg.get("agentic_base") or self.cfg["engine_base"]
         if path in STT_PATHS:
             return self.cfg.get("stt_base") or None
         if path in TTS_PATHS:
             return self.cfg.get("tts_base") or None
-        if _under(path, VLLM_PREFIXES):
-            return self.cfg["vllm_base"]
+        if _under(path, ENGINE_PREFIXES):
+            return self.cfg["engine_base"]
         return None
 
     async def handle(self, request: Request) -> Response:
@@ -715,7 +715,7 @@ class Gateway:
         # Model alias, see MODEL_ALIASES. From here on `model` is the name the
         # engine serves: the log, the classifier and the engine all see it.
         if (patched is not None and isinstance(model, str) and model in self.aliases
-                and upstream in (self.cfg["vllm_base"], self.cfg.get("agentic_base"))):
+                and upstream in (self.cfg["engine_base"], self.cfg.get("agentic_base"))):
             served = await self.served_model()
             if served and served != model:
                 patched["model"] = served
@@ -942,7 +942,7 @@ class Gateway:
             ts=time.time(), key_id=key["id"], user_id=key["user_id"],
             client_ip=self.client_ip(request), session_id=None,
             method=request.method, path=request.url.path,
-            upstream=self.cfg["vllm_base"], model=None, streamed=0,
+            upstream=self.cfg["engine_base"], model=None, streamed=0,
             skeleton_hash=None)
         try:
             status, data, content = await self._engine_models()
@@ -965,7 +965,7 @@ class Gateway:
         """Auto mode classifier call, straight to the engine: it is the
         gateway's own request, so it skips the messages upstream and the key limits."""
         r = await self.client.post(
-            self.cfg["vllm_base"].rstrip("/") + "/v1/chat/completions", json=body)
+            self.cfg["engine_base"].rstrip("/") + "/v1/chat/completions", json=body)
         return r.status_code, r.content
 
     def _classifier_log(self, ctx, body, status, payload, t0, error):
@@ -980,7 +980,7 @@ class Gateway:
             req_id = self.record(
                 ts=time.time(), key_id=key["id"], user_id=key["user_id"],
                 client_ip=ip, session_id=session, method="POST",
-                path=safeguards.CLASSIFIER_PATH, upstream=self.cfg["vllm_base"],
+                path=safeguards.CLASSIFIER_PATH, upstream=self.cfg["engine_base"],
                 model=body.get("model"), streamed=0, skeleton_hash=skeleton_hash,
             )
             store_mod.record_blocks(self.conn, req_id, blocks)

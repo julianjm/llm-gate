@@ -53,9 +53,14 @@ def main() -> int:
         for c in env("TRUSTED_PROXIES", "127.0.0.1/32").split(",") if c.strip()
     ]
 
+    engine = env("ENGINE_BASE")
+    if engine is None and env("VLLM_BASE") is not None:
+        engine = env("VLLM_BASE")
+        print("VLLM_BASE is deprecated: rename it to ENGINE_BASE", flush=True)
+
     cfg = {
         # The engine: any OpenAI-compatible server (vLLM, SGLang, llama.cpp).
-        "vllm_base": env("VLLM_BASE", "http://localhost:8000"),
+        "engine_base": engine or "http://localhost:8000",
         # Optional upstream for /v1/messages and the Responses API, such as a
         # layer that runs server-side tools. Unset: those go to the engine.
         "agentic_base": env("AGENTIC_BASE"),
@@ -115,7 +120,7 @@ def main() -> int:
                 admin_app, host=adm_host, port=adm_port, log_level="warning",
                 access_log=False)),
         ]
-        routes = [f"{cfg['vllm_base']} (engine)"]
+        routes = [f"{cfg['engine_base']} (engine)"]
         for name, label in (("agentic_base", "messages"), ("stt_base", "stt"),
                             ("tts_base", "tts")):
             if cfg[name]:

@@ -28,7 +28,7 @@ class FakeEngine:
 
 
 def make(engine):
-    cfg = {"vllm_base": "http://engine", "agentic_base": "http://agentic",
+    cfg = {"engine_base": "http://engine", "agentic_base": "http://agentic",
            "model_aliases": ["current", "model-b"]}
     gw = gateway.Gateway.__new__(gateway.Gateway)
     gw.cfg = cfg
