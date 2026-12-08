@@ -444,8 +444,9 @@ def build(conn, blobs, cfg) -> Starlette:
         # blob URL the UI renders directly -- that is how images are viewed.
         bl = []
         for b in conn.execute(
-            "SELECT rb.*, bl.media_type, bl.len FROM request_blocks rb"
-            " LEFT JOIN blobs bl ON bl.hash=rb.hash"
+            "SELECT rb.req_id, rb.idx, rb.section, rb.role, rb.kind,"
+            " lower(hex(rb.hash)) AS hash, bl.media_type, bl.len"
+            " FROM request_blocks rb LEFT JOIN blobs bl ON bl.hash=rb.hash"
             " WHERE rb.req_id=? ORDER BY rb.idx", (rid,)
         ).fetchall():
             item = dict(b)
@@ -473,7 +474,7 @@ def build(conn, blobs, cfg) -> Starlette:
             bl.append(item)
         out["blocks"] = bl
 
-        media_row = (conn.execute("SELECT media_type FROM blobs WHERE hash=?",
+        media_row = (conn.execute("SELECT media_type FROM blobs WHERE hash=unhex(?)",
                                   (row["response_hash"],)).fetchone()
                      if row["response_hash"] else None)
         if media_row and media_row["media_type"].startswith(("audio/", "video/")):
@@ -681,7 +682,7 @@ def build(conn, blobs, cfg) -> Starlette:
         b = int(request.query_params["b"])
 
         def blist(rid):
-            return rows("SELECT idx,section,role,kind,hash,"
+            return rows("SELECT idx,section,role,kind,lower(hex(hash)) AS hash,"
                         " COALESCE(prompt_hash,hash) AS phash"
                         " FROM request_blocks"
                         " WHERE req_id=? ORDER BY idx", (rid,))
@@ -853,7 +854,7 @@ def build(conn, blobs, cfg) -> Starlette:
         conn.execute("INSERT INTO audit(ts,actor,action,detail) VALUES(?,?,?,?)",
                      (time.time(), actor, action, detail))
 
-    maint = maintenance.Maintenance(conn, blobs, cfg["db_path"], audit_as)
+    maint = maintenance.Maintenance(conn, blobs, cfg["db_files"], audit_as)
 
     async def maintenance_get(request: Request):
         """Storage figures, the running or last job, and, with ?days=, what a

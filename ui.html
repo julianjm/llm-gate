@@ -1290,17 +1290,20 @@ async function vMaintenance(el, r){
   el.innerHTML=`
   <div class="card"><h2>Storage</h2>
     <div class="tiles">
-      ${[['Database', bytes(st.db_bytes)],
+      ${[['Log database', bytes(st.db_bytes)],
          ['Free inside it', bytes(st.free_bytes)],
          ['Blobs on disk', bytes(st.blob_disk_bytes)],
          ['Blobs in the database', bytes(st.blob_inline_bytes)],
          ['Requests', n(st.requests)],
-         ['Oldest', st.oldest_ts?tsAbs(st.oldest_ts).slice(0,10):'—']].map(([k,v])=>
+         ['Oldest', st.oldest_ts?tsAbs(st.oldest_ts).slice(0,10):'—'],
+         ['Users & keys database', bytes(st.gate_bytes)]].map(([k,v])=>
         `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('')}
     </div>
-    ${helpBox(`Small blobs live inside the SQLite database and large ones as
-      files. Deleting rows does not shrink the database file: the space stays
-      inside it as free pages, reused by new data. ${st.incremental
+    ${helpBox(`Users, keys, pricing and the audit log live in gate.db, which
+      is small and worth backing up. Requests and their captured content live in
+      log.db: small blobs inside it, large ones as files under blobs/. Deleting
+      rows does not shrink a database file by itself: the space stays inside it
+      as free pages, reused by new data. ${st.incremental
         ?'This database returns that space to the filesystem after each prune.'
         :'This database predates automatic space return: compact it once (below) and every later prune gives the space back on its own.'}`)}
   </div>

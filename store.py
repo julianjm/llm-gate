@@ -32,15 +32,17 @@ import time
 # they can be served and pruned without rewriting database pages.
 INLINE_MAX = 64 * 1024
 
-SCHEMA = """
--- Only takes effect on a new database: freed pages are then returned to the
--- filesystem after each prune (see maintenance.py).
-PRAGMA auto_vacuum=INCREMENTAL;
-PRAGMA journal_mode=WAL;
-PRAGMA synchronous=NORMAL;
+# Two databases, opened as one connection: gate.db (main) holds what grants
+# access and how it is priced -- small, worth backing up, never pruned --
+# and log.db (attached as `log`) holds the request log and the captured
+# blobs, which grow without bound and are pruned and compacted. Unqualified
+# table names resolve across both, so queries need not say which is which.
+GATE_SCHEMA = """
+PRAGMA main.journal_mode=WAL;
+PRAGMA main.synchronous=NORMAL;
 PRAGMA foreign_keys=ON;
 
-CREATE TABLE IF NOT EXISTS users (
+CREATE TABLE IF NOT EXISTS main.users (
   id          INTEGER PRIMARY KEY,
   name        TEXT    NOT NULL UNIQUE,
   email       TEXT,
@@ -49,7 +51,7 @@ CREATE TABLE IF NOT EXISTS users (
   disabled    INTEGER NOT NULL DEFAULT 0
 );
 
-CREATE TABLE IF NOT EXISTS keys (
+CREATE TABLE IF NOT EXISTS main.keys (
   id          INTEGER PRIMARY KEY,
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label       TEXT,
@@ -71,7 +73,43 @@ CREATE TABLE IF NOT EXISTS keys (
   capture_bodies           INTEGER NOT NULL DEFAULT 1
 );
 
-CREATE TABLE IF NOT EXISTS requests (
+-- Notional pricing: what the logged traffic would have cost on a metered API.
+-- Rules match requests.model with a glob; the first match by priority wins,
+-- so a catch-all '*' at a high priority number acts as the default.
+CREATE TABLE IF NOT EXISTS main.pricing (
+  id                 INTEGER PRIMARY KEY,
+  pattern            TEXT    NOT NULL,
+  label              TEXT,
+  -- USD per million tokens, one rate per usage counter.
+  price_in           REAL    NOT NULL,
+  price_cache_read   REAL    NOT NULL,
+  price_cache_write  REAL    NOT NULL,
+  price_out          REAL    NOT NULL,
+  priority           INTEGER NOT NULL DEFAULT 100
+);
+
+CREATE TABLE IF NOT EXISTS main.settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS main.audit (
+  id     INTEGER PRIMARY KEY,
+  ts     REAL NOT NULL,
+  actor  TEXT,
+  action TEXT NOT NULL,
+  detail TEXT
+);
+"""
+
+LOG_SCHEMA = """
+-- Only takes effect on a new file: freed pages are then returned to the
+-- filesystem after each prune (see maintenance.py).
+PRAGMA log.auto_vacuum=INCREMENTAL;
+PRAGMA log.journal_mode=WAL;
+PRAGMA log.synchronous=NORMAL;
+
+CREATE TABLE IF NOT EXISTS log.requests (
   id            INTEGER PRIMARY KEY,
   ts            REAL NOT NULL,
   key_id        INTEGER,
@@ -100,27 +138,28 @@ CREATE TABLE IF NOT EXISTS requests (
   error         TEXT
 );
 
-CREATE INDEX IF NOT EXISTS idx_req_ts      ON requests(ts);
-CREATE INDEX IF NOT EXISTS idx_req_key_ts  ON requests(key_id, ts);
-CREATE INDEX IF NOT EXISTS idx_req_session ON requests(session_id, ts);
+CREATE INDEX IF NOT EXISTS log.idx_req_ts      ON requests(ts);
+CREATE INDEX IF NOT EXISTS log.idx_req_key_ts  ON requests(key_id, ts);
+CREATE INDEX IF NOT EXISTS log.idx_req_session ON requests(session_id, ts);
 
-CREATE TABLE IF NOT EXISTS request_blocks (
+CREATE TABLE IF NOT EXISTS log.request_blocks (
   req_id   INTEGER NOT NULL REFERENCES requests(id) ON DELETE CASCADE,
   idx      INTEGER NOT NULL,
   section  TEXT    NOT NULL,
   role     TEXT,
   kind     TEXT,
-  hash     TEXT    NOT NULL,
-  -- Identity for divergence analysis: the exact hash above with
+  hash     BLOB    NOT NULL,          -- sha256, 32 bytes
+  -- Identity for divergence analysis: the hash of the block with
   -- cache_control removed, since a local engine never reads that field.
-  prompt_hash TEXT,
+  -- NULL when it equals `hash`, which is nearly always.
+  prompt_hash BLOB,
   PRIMARY KEY (req_id, idx)
 );
 
-CREATE INDEX IF NOT EXISTS idx_rb_hash ON request_blocks(hash);
+CREATE INDEX IF NOT EXISTS log.idx_rb_hash ON request_blocks(hash);
 
-CREATE TABLE IF NOT EXISTS blobs (
-  hash       TEXT PRIMARY KEY,
+CREATE TABLE IF NOT EXISTS log.blobs (
+  hash       BLOB PRIMARY KEY,         -- sha256, 32 bytes
   media_type TEXT NOT NULL,
   len        INTEGER NOT NULL,
   first_seen REAL NOT NULL,
@@ -128,97 +167,129 @@ CREATE TABLE IF NOT EXISTS blobs (
   inline     BLOB
 );
 
--- Notional pricing: what the logged traffic would have cost on a metered API.
--- Rules match requests.model with a glob; the first match by priority wins,
--- so a catch-all '*' at a high priority number acts as the default.
-CREATE TABLE IF NOT EXISTS pricing (
-  id                 INTEGER PRIMARY KEY,
-  pattern            TEXT    NOT NULL,
-  label              TEXT,
-  -- USD per million tokens, one rate per usage counter.
-  price_in           REAL    NOT NULL,
-  price_cache_read   REAL    NOT NULL,
-  price_cache_write  REAL    NOT NULL,
-  price_out          REAL    NOT NULL,
-  priority           INTEGER NOT NULL DEFAULT 100
-);
-
 -- A blob that points at other blobs ({"$blob": h} inside JSON: an image in a
 -- message block, the files of a captured upload). Prune keeps every child of
 -- a live parent; without this it took images away from requests it kept.
-CREATE TABLE IF NOT EXISTS blob_refs (
-  parent TEXT NOT NULL,
-  child  TEXT NOT NULL,
+CREATE TABLE IF NOT EXISTS log.blob_refs (
+  parent BLOB NOT NULL,
+  child  BLOB NOT NULL,
   PRIMARY KEY (parent, child)
 );
-CREATE INDEX IF NOT EXISTS idx_blob_refs_child ON blob_refs(child);
-
-CREATE TABLE IF NOT EXISTS settings (
-  key   TEXT PRIMARY KEY,
-  value TEXT
-);
-
-CREATE TABLE IF NOT EXISTS audit (
-  id     INTEGER PRIMARY KEY,
-  ts     REAL NOT NULL,
-  actor  TEXT,
-  action TEXT NOT NULL,
-  detail TEXT
-);
+CREATE INDEX IF NOT EXISTS log.idx_blob_refs_child ON blob_refs(child);
 """
 
+GATE_TABLES = ("users", "keys", "pricing", "settings", "audit")
 
-def connect(path: str) -> sqlite3.Connection:
-    conn = sqlite3.connect(path, timeout=30, isolation_level=None)
+
+def paths(data_dir: str) -> dict:
+    return {"gate": os.path.join(data_dir, "gate.db"),
+            "log": os.path.join(data_dir, "log.db"),
+            "legacy": os.path.join(data_dir, "proxy.db"),
+            "blobs": os.path.join(data_dir, "blobs")}
+
+
+def connect(data_dir: str) -> sqlite3.Connection:
+    p = paths(data_dir)
+    if (os.path.exists(p["legacy"]) and not os.path.exists(p["gate"])
+            and not os.path.exists(p["log"])):
+        migrate_legacy(p)
+    conn = sqlite3.connect(p["gate"], timeout=30, isolation_level=None)
     conn.row_factory = sqlite3.Row
-    conn.executescript(SCHEMA)
-    _migrate(conn)
+    conn.execute("ATTACH DATABASE ? AS log", (p["log"],))
+    conn.executescript(GATE_SCHEMA + LOG_SCHEMA)
     return conn
 
 
-def _migrate(conn: sqlite3.Connection) -> None:
-    """CREATE TABLE IF NOT EXISTS never adds a column to a table that is
-    already there, so new columns are applied here. Each one is idempotent."""
-    have = {r[1] for r in conn.execute("PRAGMA table_info(request_blocks)")}
-    if "prompt_hash" not in have:
-        conn.execute("ALTER TABLE request_blocks ADD COLUMN prompt_hash TEXT")
-    done = conn.execute(
-        "SELECT 1 FROM settings WHERE key='blob_refs_backfilled'").fetchone()
-    if not done:
-        _backfill_refs(conn)
-        conn.execute("INSERT OR REPLACE INTO settings(key,value)"
-                     " VALUES('blob_refs_backfilled', ?)", (str(time.time()),))
+def migrate_legacy(p: dict) -> None:
+    """One-off: split the single proxy.db of earlier versions into gate.db
+    and log.db, storing hashes as 32 raw bytes instead of 64 hex characters
+    and leaving prompt_hash NULL where it equals hash. That halves the block
+    table and its index. Both files are written fresh, so they start compact.
+    proxy.db is kept, renamed, until someone deletes it."""
+    print("migrating proxy.db to gate.db + log.db ...", flush=True)
+    t0 = time.time()
+    old = sqlite3.connect(p["legacy"], isolation_level=None)
+    old.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    old.close()
+    tmp = {k: p[k] + ".part" for k in ("gate", "log")}
+    for f in tmp.values():
+        for suffix in ("", "-wal", "-shm"):
+            if os.path.exists(f + suffix):
+                os.remove(f + suffix)
+    c = sqlite3.connect(tmp["gate"], isolation_level=None)
+    c.execute("ATTACH DATABASE ? AS log", (tmp["log"],))
+    c.executescript(GATE_SCHEMA + LOG_SCHEMA)
+    c.execute("ATTACH DATABASE ? AS old", (p["legacy"],))
+
+    def cols(schema: str, table: str) -> str:
+        new = [r[1] for r in c.execute(f"PRAGMA {schema}.table_info({table})")]
+        have = {r[1] for r in c.execute(f"PRAGMA old.table_info({table})")}
+        return ",".join(x for x in new if x in have)
+
+    c.execute("BEGIN")
+    for t in GATE_TABLES:
+        cl = cols("main", t)
+        c.execute(f"INSERT INTO main.{t}({cl}) SELECT {cl} FROM old.{t}")
+    cl = cols("log", "requests")
+    c.execute(f"INSERT INTO log.requests({cl}) SELECT {cl} FROM old.requests")
+    c.execute("INSERT INTO log.request_blocks"
+              "(req_id,idx,section,role,kind,hash,prompt_hash)"
+              " SELECT req_id,idx,section,role,kind,unhex(hash),"
+              " CASE WHEN prompt_hash IS NULL OR prompt_hash=hash THEN NULL"
+              " ELSE unhex(prompt_hash) END FROM old.request_blocks")
+    c.execute("INSERT INTO log.blobs(hash,media_type,len,first_seen,inline)"
+              " SELECT unhex(hash),media_type,len,first_seen,CAST(inline AS BLOB)"
+              " FROM old.blobs")
+    c.execute("INSERT INTO log.blob_refs(parent,child)"
+              " SELECT unhex(parent),unhex(child) FROM old.blob_refs")
+    c.execute("COMMIT")
+    c.execute("DETACH DATABASE old")
+    c.execute("PRAGMA main.wal_checkpoint(TRUNCATE)")
+    c.execute("PRAGMA log.wal_checkpoint(TRUNCATE)")
+    c.close()
+    for k in ("gate", "log"):
+        os.replace(tmp[k], p[k])
+    for suffix in ("", "-wal", "-shm"):
+        if os.path.exists(p["legacy"] + suffix):
+            os.replace(p["legacy"] + suffix, p["legacy"] + ".migrated" + suffix)
+    print(f"migrated in {time.time() - t0:.0f} s; proxy.db kept as "
+          "proxy.db.migrated, delete it once the new files are checked", flush=True)
+
+
+def hash_bytes(h: str) -> bytes | None:
+    """A hex sha256 as stored, or None if it is not one."""
+    if not isinstance(h, str) or len(h) != 64:
+        return None
+    try:
+        return bytes.fromhex(h)
+    except ValueError:
+        return None
+
+
+def record_blocks(conn: sqlite3.Connection, req_id: int, blocks) -> None:
+    """The ordered blocks of a request: (section, role, kind, hash,
+    prompt_hash) with hex hashes, as split_request returns them."""
+    conn.executemany(
+        "INSERT OR REPLACE INTO request_blocks"
+        "(req_id,idx,section,role,kind,hash,prompt_hash) VALUES(?,?,?,?,?,?,?)",
+        [(req_id, i, section, role, kind, bytes.fromhex(h),
+          None if not ph or ph == h else bytes.fromhex(ph))
+         for i, (section, role, kind, h, ph) in enumerate(blocks)])
 
 
 REF_RE = re.compile(rb'"\$blob":\s*"([0-9a-f]{64})"')
 
 
-def _record_refs(conn: sqlite3.Connection, parent: str, data: bytes) -> None:
+def _record_refs(conn: sqlite3.Connection, parent: bytes, data: bytes) -> None:
     for child in {m.group(1).decode() for m in REF_RE.finditer(data)}:
         conn.execute("INSERT OR IGNORE INTO blob_refs(parent,child) VALUES(?,?)",
-                     (parent, child))
-
-
-def _backfill_refs(conn: sqlite3.Connection) -> None:
-    """One pass over the JSON blobs stored before blob_refs existed."""
-    root = os.path.join(os.path.dirname(
-        conn.execute("PRAGMA database_list").fetchone()[2]), "blobs")
-    for h, inline in conn.execute(
-            "SELECT hash,inline FROM blobs"
-            " WHERE media_type LIKE 'application/json%'").fetchall():
-        if inline is None:
-            try:
-                with open(os.path.join(root, h[:2], h[2:4], h), "rb") as fh:
-                    inline = fh.read()
-            except FileNotFoundError:
-                continue
-        if b'"$blob"' in inline:
-            _record_refs(conn, h, bytes(inline))
+                     (parent, bytes.fromhex(child)))
 
 
 class BlobStore:
     """Content-addressed storage. The hash is the identity, so a put of
-    something already held is free and inherently idempotent."""
+    something already held is free and inherently idempotent. Callers see
+    hashes as hex strings; the database stores the 32 raw bytes."""
 
     def __init__(self, conn: sqlite3.Connection, root: str):
         self.conn = conn
@@ -229,17 +300,18 @@ class BlobStore:
         return os.path.join(self.root, h[:2], h[2:4], h)
 
     def put(self, data: bytes, media_type: str = "application/json") -> str:
-        h = hashlib.sha256(data).hexdigest()
-        row = self.conn.execute("SELECT 1 FROM blobs WHERE hash=?", (h,)).fetchone()
+        hb = hashlib.sha256(data).digest()
+        h = hb.hex()
+        row = self.conn.execute("SELECT 1 FROM blobs WHERE hash=?", (hb,)).fetchone()
         if row:
             return h
         if media_type.startswith("application/json") and b'"$blob"' in data:
-            _record_refs(self.conn, h, data)
+            _record_refs(self.conn, hb, data)
         if len(data) <= INLINE_MAX:
             self.conn.execute(
                 "INSERT OR IGNORE INTO blobs(hash,media_type,len,first_seen,inline)"
                 " VALUES(?,?,?,?,?)",
-                (h, media_type, len(data), time.time(), data),
+                (hb, media_type, len(data), time.time(), data),
             )
         else:
             p = self._path(h)
@@ -253,13 +325,16 @@ class BlobStore:
             self.conn.execute(
                 "INSERT OR IGNORE INTO blobs(hash,media_type,len,first_seen,inline)"
                 " VALUES(?,?,?,?,NULL)",
-                (h, media_type, len(data), time.time()),
+                (hb, media_type, len(data), time.time()),
             )
         return h
 
     def get(self, h: str) -> tuple[bytes, str] | None:
+        hb = hash_bytes(h)
+        if hb is None:
+            return None
         row = self.conn.execute(
-            "SELECT media_type,inline FROM blobs WHERE hash=?", (h,)
+            "SELECT media_type,inline FROM blobs WHERE hash=?", (hb,)
         ).fetchone()
         if row is None:
             return None
@@ -272,11 +347,14 @@ class BlobStore:
             return None
 
     def delete(self, h: str) -> None:
+        hb = hash_bytes(h)
+        if hb is None:
+            return
         try:
             os.unlink(self._path(h))
         except FileNotFoundError:
             pass
-        self.conn.execute("DELETE FROM blobs WHERE hash=?", (h,))
+        self.conn.execute("DELETE FROM blobs WHERE hash=?", (hb,))
 
 
 def _strip_volatile(node):

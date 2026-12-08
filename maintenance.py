@@ -43,19 +43,21 @@ class Batcher:
 
 # Everything a remaining request still points at: its blocks, its skeleton,
 # its response, and the children (images, uploaded files) of any of those.
+# Blob hashes are stored as raw bytes; the two on requests are hex text.
 LIVE = ("SELECT hash FROM request_blocks"
-        " UNION SELECT skeleton_hash FROM requests WHERE skeleton_hash IS NOT NULL"
-        " UNION SELECT response_hash FROM requests WHERE response_hash IS NOT NULL")
+        " UNION SELECT unhex(skeleton_hash) FROM requests WHERE skeleton_hash IS NOT NULL"
+        " UNION SELECT unhex(response_hash) FROM requests WHERE response_hash IS NOT NULL")
 ORPHANS = (f"SELECT hash, len, inline IS NULL AS on_disk FROM blobs"
            f" WHERE hash NOT IN ({LIVE})"
            f" AND hash NOT IN (SELECT child FROM blob_refs WHERE parent IN ({LIVE}))")
 
 
 class Maintenance:
-    def __init__(self, conn: sqlite3.Connection, blobs, db_path: str, audit):
+    def __init__(self, conn: sqlite3.Connection, blobs, files: dict, audit):
         self.conn = conn
         self.blobs = blobs
-        self.db_path = db_path
+        self.files = files
+        self.db_path = files["log"]
         self.audit = audit
         self.job: dict | None = None
         self._task: asyncio.Task | None = None
@@ -64,10 +66,10 @@ class Maintenance:
 
     def storage(self) -> dict:
         c = self.conn
-        page = c.execute("PRAGMA page_size").fetchone()[0]
-        pages = c.execute("PRAGMA page_count").fetchone()[0]
-        free = c.execute("PRAGMA freelist_count").fetchone()[0]
-        mode = c.execute("PRAGMA auto_vacuum").fetchone()[0]
+        page = c.execute("PRAGMA log.page_size").fetchone()[0]
+        pages = c.execute("PRAGMA log.page_count").fetchone()[0]
+        free = c.execute("PRAGMA log.freelist_count").fetchone()[0]
+        mode = c.execute("PRAGMA log.auto_vacuum").fetchone()[0]
         b = c.execute(
             "SELECT COUNT(*) n,"
             " COALESCE(SUM(CASE WHEN inline IS NULL THEN len END),0) disk,"
@@ -75,7 +77,10 @@ class Maintenance:
             " FROM blobs").fetchone()
         r = c.execute("SELECT COUNT(*) n, MIN(ts) oldest FROM requests").fetchone()
         wal = self.db_path + "-wal"
+        gate_page = c.execute("PRAGMA main.page_size").fetchone()[0]
+        gate_pages = c.execute("PRAGMA main.page_count").fetchone()[0]
         return {
+            "gate_bytes": gate_page * gate_pages,
             "db_bytes": page * pages,
             "free_bytes": page * free,
             "wal_bytes": os.path.getsize(wal) if os.path.exists(wal) else 0,
@@ -178,7 +183,7 @@ class Maintenance:
                 for h, _, on_disk in batch:
                     if on_disk:
                         try:
-                            os.unlink(self.blobs._path(h))
+                            os.unlink(self.blobs._path(h.hex()))
                         except FileNotFoundError:
                             pass
                 hashes = [o[0] for o in batch]
@@ -198,16 +203,24 @@ class Maintenance:
 
         # 3. Hand the freed pages back to the filesystem, when the database
         #    allows it without a full VACUUM.
-        if self.conn.execute("PRAGMA auto_vacuum").fetchone()[0] == 2:
+        if self.conn.execute("PRAGMA log.auto_vacuum").fetchone()[0] == 2:
             job["phase"] = "returning space"
-            page = self.conn.execute("PRAGMA page_size").fetchone()[0]
-            while True:
-                free = self.conn.execute("PRAGMA freelist_count").fetchone()[0]
-                if not free:
+            page = self.conn.execute("PRAGMA log.page_size").fetchone()[0]
+            free = self.conn.execute("PRAGMA log.freelist_count").fetchone()[0]
+            pages = self.conn.execute("PRAGMA log.page_count").fetchone()[0]
+            while free:
+                # The pragma frees one page per step of the statement, so it
+                # must be run to completion, not just started.
+                self.conn.execute(
+                    f"PRAGMA log.incremental_vacuum({min(free, VACUUM_PAGES)})").fetchall()
+                now = self.conn.execute("PRAGMA log.freelist_count").fetchone()[0]
+                if now >= free:  # no progress: never spin
                     break
-                step = min(free, VACUUM_PAGES)
-                self.conn.execute(f"PRAGMA incremental_vacuum({step})")
-                job["bytes_returned"] += step * page
+                # Counted from the file itself: the bookkeeping pages that
+                # incremental vacuum also drops are space returned too.
+                left = self.conn.execute("PRAGMA log.page_count").fetchone()[0]
+                job["bytes_returned"] += (pages - left) * page
+                free, pages = now, left
                 await asyncio.sleep(PAUSE_S)
 
         job["phase"] = "done"
@@ -225,13 +238,13 @@ class Maintenance:
     def _referenced_since(self, watermark: int) -> set[str]:
         """Blobs referenced by requests logged after `watermark`."""
         return {r[0] for r in self.conn.execute(
-            "SELECT hash FROM request_blocks WHERE req_id>?1"
-            " UNION SELECT skeleton_hash FROM requests WHERE id>?1"
-            " UNION SELECT response_hash FROM requests WHERE id>?1"
+            "SELECT hash FROM request_blocks WHERE req_id>:w"
+            " UNION SELECT unhex(skeleton_hash) FROM requests WHERE id>:w"
+            " UNION SELECT unhex(response_hash) FROM requests WHERE id>:w"
             " UNION SELECT child FROM blob_refs WHERE parent IN ("
-            "   SELECT hash FROM request_blocks WHERE req_id>?1"
-            "   UNION SELECT skeleton_hash FROM requests WHERE id>?1)",
-            (watermark,)) if r[0]}
+            "   SELECT hash FROM request_blocks WHERE req_id>:w"
+            "   UNION SELECT unhex(skeleton_hash) FROM requests WHERE id>:w)",
+            {"w": watermark}) if r[0]}
 
     async def _compact(self, actor: str) -> None:
         before = self.storage()["db_bytes"]

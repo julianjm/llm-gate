@@ -44,9 +44,9 @@ def main() -> int:
 
     data_dir = env("DATA_DIR", "/var/lib/llm-gate")
     os.makedirs(data_dir, exist_ok=True)
-    db_path = os.path.join(data_dir, "proxy.db")
-    conn = store.connect(db_path)
-    blobs = store.BlobStore(conn, os.path.join(data_dir, "blobs"))
+    files = store.paths(data_dir)
+    conn = store.connect(data_dir)
+    blobs = store.BlobStore(conn, files["blobs"])
 
     trusted = [
         ipaddress.ip_network(c.strip(), strict=False)
@@ -77,7 +77,7 @@ def main() -> int:
         # ~900 output tokens, so this is generous.
         "max_capture": env("MAX_CAPTURE_BYTES", 8 * 1024 * 1024, int),
         "admin_key": admin_key,
-        "db_path": db_path,
+        "db_files": files,
         # Off by default so the no-rewriting rule holds unless a deployment
         # explicitly opts out of it.
         "inject_stream_usage": env_bool("INJECT_STREAM_USAGE", False),

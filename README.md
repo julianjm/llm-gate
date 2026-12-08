@@ -60,9 +60,19 @@ client ──TLS──▶ proxy ──▶ :3032 gateway  ── auth, limits, ca
          everything else allowed ─▶ VLLM_BASE (the engine)
 ```
 
-Both listeners run in one process and share one SQLite database (`proxy.db`)
-and a blob directory under `DATA_DIR`. The upstreams are assumed to have no
-auth of their own. Client credentials (`Authorization`, `x-api-key`) are
+Both listeners run in one process. Under `DATA_DIR` they keep:
+
+- `gate.db`: users, keys, pricing and the audit log. It is small, and it is
+  the file to back up.
+- `log.db`: the request log and the captured content, deduplicated by hash.
+  It grows with traffic and is pruned from the Maintenance page.
+- `blobs/`: captured content over 64 KiB, as files.
+
+Earlier versions kept everything in one `proxy.db`. It is split
+automatically on the first start and kept as `proxy.db.migrated`, which can
+be deleted once the new files are checked.
+
+The upstreams are assumed to have no auth of their own. Client credentials (`Authorization`, `x-api-key`) are
 removed before a request is forwarded.
 
 ### When a request body is changed
@@ -86,6 +96,7 @@ is sent as soon as it arrives.
 cp .env.example .env
 chmod 600 .env
 # set ADMIN_KEY (openssl rand -hex 32) and VLLM_BASE
+mkdir -p data && sudo chown 10001:10001 data   # the container's user
 docker compose up -d --build
 ```
 

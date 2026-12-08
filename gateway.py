@@ -449,12 +449,8 @@ class Gateway:
         skel = {"realtime": {"format": fmt[0], "rate": fmt[1],
                              "truncated": len(audio) >= REALTIME_CAPTURE_MAX},
                 "session_updates": updates, "files": files}
-        for i, h in enumerate(blocks):
-            self.conn.execute(
-                "INSERT OR REPLACE INTO request_blocks"
-                "(req_id,idx,section,role,kind,hash,prompt_hash)"
-                " VALUES(?,?,?,?,?,?,?)",
-                (req_id, i, "messages", "user", "input_audio", h, h))
+        store_mod.record_blocks(self.conn, req_id,
+                                [("messages", "user", "input_audio", h, h) for h in blocks])
         return self.blobs.put(store_mod._canon(skel))
 
     @staticmethod
@@ -828,13 +824,7 @@ class Gateway:
             method=request.method, path=path, upstream=upstream,
             model=model, streamed=int(streamed), skeleton_hash=skeleton_hash,
         )
-        for i, (section, role, kind, h, ph) in enumerate(blocks):
-            self.conn.execute(
-                "INSERT OR REPLACE INTO request_blocks"
-                "(req_id,idx,section,role,kind,hash,prompt_hash)"
-                " VALUES(?,?,?,?,?,?,?)",
-                (req_id, i, section, role, kind, h, ph),
-            )
+        store_mod.record_blocks(self.conn, req_id, blocks)
         self.conn.execute("UPDATE keys SET last_used=? WHERE id=?",
                           (time.time(), key["id"]))
 
@@ -993,13 +983,7 @@ class Gateway:
                 path=safeguards.CLASSIFIER_PATH, upstream=self.cfg["vllm_base"],
                 model=body.get("model"), streamed=0, skeleton_hash=skeleton_hash,
             )
-            for i, (section, role, kind, h, ph) in enumerate(blocks):
-                self.conn.execute(
-                    "INSERT OR REPLACE INTO request_blocks"
-                    "(req_id,idx,section,role,kind,hash,prompt_hash)"
-                    " VALUES(?,?,?,?,?,?,?)",
-                    (req_id, i, section, role, kind, h, ph),
-                )
+            store_mod.record_blocks(self.conn, req_id, blocks)
             code = status if status is not None else (504 if error == "timeout" else 502)
             self._finish(req_id, code, payload or b"", None, t0, key["capture_bodies"])
             note = f"for request {parent_id}" + (f"; {error}" if error else "")
