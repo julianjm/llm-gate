@@ -139,3 +139,62 @@ class Prune(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IdsNeverReused(unittest.TestCase):
+    def _add_key(self, conn, uid=1):
+        return conn.execute(
+            "INSERT INTO keys(user_id,prefix,key_hash,created_at) VALUES(?,?,?,1)",
+            (uid, "sk-x", os.urandom(8).hex())).lastrowid
+
+    def test_fresh_install(self):
+        conn = store.connect(tempfile.mkdtemp())
+        conn.execute("INSERT INTO users(name,created_at) VALUES('ana',1)")
+        k = self._add_key(conn)
+        conn.execute("DELETE FROM keys WHERE id=?", (k,))
+        self.assertEqual(self._add_key(conn), k + 1)
+
+    def test_old_database_is_upgraded_and_seeded_from_the_log(self):
+        d = tempfile.mkdtemp()
+        conn = store.connect(d)
+        # Turn the tables back into what earlier versions created.
+        conn.execute("PRAGMA foreign_keys=OFF")
+        for t in ("keys", "users"):
+            sql = conn.execute("SELECT sql FROM main.sqlite_master WHERE name=?",
+                               (t,)).fetchone()[0]
+            conn.execute(f"DROP TABLE main.{t}")
+            conn.execute(sql.replace("AUTOINCREMENT", ""))
+        conn.execute("DELETE FROM main.sqlite_sequence")
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute("INSERT INTO users(id,name,created_at) VALUES(1,'ana',1)")
+        conn.execute("INSERT INTO keys(id,user_id,prefix,key_hash,created_at)"
+                     " VALUES(3,1,'sk-a','a',1)")
+        # Key 5 and user 2 were deleted; only the log remembers them.
+        conn.execute("INSERT INTO requests(ts,key_id,user_id) VALUES(1,5,2)")
+        conn.close()
+
+        conn = store.connect(d)
+        for t in ("users", "keys"):
+            sql = conn.execute("SELECT sql FROM main.sqlite_master WHERE name=?",
+                               (t,)).fetchone()[0]
+            self.assertIn("AUTOINCREMENT", sql)
+        self.assertEqual(conn.execute("SELECT prefix FROM keys WHERE id=3").fetchone()[0],
+                         "sk-a")
+        self.assertEqual(self._add_key(conn), 6)
+        self.assertEqual(conn.execute("INSERT INTO users(name,created_at) VALUES('bo',1)")
+                         .lastrowid, 3)
+        # Foreign keys are back on and the cascade still works.
+        self.assertEqual(conn.execute("PRAGMA foreign_keys").fetchone()[0], 1)
+        conn.execute("DELETE FROM users WHERE id=1")
+        self.assertIsNone(conn.execute("SELECT 1 FROM keys WHERE id=3").fetchone())
+
+    def test_legacy_migration_seeds_from_the_log(self):
+        d = tempfile.mkdtemp()
+        old = sqlite3.connect(os.path.join(d, "proxy.db"))
+        old.executescript(LEGACY)
+        old.execute("INSERT INTO users VALUES(1,'ana',NULL,NULL,1,0)")
+        old.execute("INSERT INTO requests(id,ts,key_id,user_id) VALUES(1,1,9,1)")
+        old.commit()
+        old.close()
+        conn = store.connect(d)
+        self.assertEqual(self._add_key(conn), 10)

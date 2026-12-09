@@ -42,8 +42,11 @@ PRAGMA main.journal_mode=WAL;
 PRAGMA main.synchronous=NORMAL;
 PRAGMA foreign_keys=ON;
 
+-- users and keys use AUTOINCREMENT so an id is never handed out twice: the
+-- request log outlives both and names them only by id, so a reused id would
+-- give a new key (or user) the history of a deleted one.
 CREATE TABLE IF NOT EXISTS main.users (
-  id          INTEGER PRIMARY KEY,
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
   name        TEXT    NOT NULL UNIQUE,
   email       TEXT,
   note        TEXT,
@@ -52,7 +55,7 @@ CREATE TABLE IF NOT EXISTS main.users (
 );
 
 CREATE TABLE IF NOT EXISTS main.keys (
-  id          INTEGER PRIMARY KEY,
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   label       TEXT,
   -- prefix is NOT secret: it exists so a key can be named in logs and in the
@@ -197,7 +200,65 @@ def connect(data_dir: str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("ATTACH DATABASE ? AS log", (p["log"],))
     conn.executescript(GATE_SCHEMA + LOG_SCHEMA)
+    upgrade_autoincrement(conn)
     return conn
+
+
+# Owner table -> the column of log.requests that refers to it.
+NEVER_REUSED = {"users": "user_id", "keys": "key_id"}
+
+
+def seed_sequences(conn: sqlite3.Connection) -> None:
+    """Start each id sequence above every id the request log has seen, so
+    an id that belonged to a row deleted before the sequence existed is not
+    handed out again either."""
+    for table, col in NEVER_REUSED.items():
+        top = max(conn.execute(f"SELECT COALESCE(MAX(id),0) FROM main.{table}").fetchone()[0],
+                  conn.execute(f"SELECT COALESCE(MAX({col}),0) FROM log.requests").fetchone()[0])
+        cur = conn.execute("SELECT seq FROM main.sqlite_sequence WHERE name=?",
+                           (table,)).fetchone()
+        if cur is None:
+            conn.execute("INSERT INTO main.sqlite_sequence(name,seq) VALUES(?,?)",
+                         (table, top))
+        elif cur[0] < top:
+            conn.execute("UPDATE main.sqlite_sequence SET seq=? WHERE name=?",
+                         (top, table))
+
+
+def upgrade_autoincrement(conn: sqlite3.Connection) -> None:
+    """One-off: databases made before ids were AUTOINCREMENT reuse the id of
+    the newest row once it is deleted. Rebuild those tables with the current
+    definition (SQLite cannot add AUTOINCREMENT in place) and seed the
+    sequences. Foreign keys are off meanwhile, or dropping the old users
+    table would cascade into keys."""
+    old = [t for t in NEVER_REUSED
+           if "AUTOINCREMENT" not in conn.execute(
+               "SELECT sql FROM main.sqlite_master WHERE type='table' AND name=?",
+               (t,)).fetchone()[0].upper()]
+    if not old:
+        return
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        for t in old:
+            sql = re.search(rf"CREATE TABLE IF NOT EXISTS main\.{t} \(.*?\n\);",
+                            GATE_SCHEMA, re.S).group(0)
+            conn.execute(sql.replace(f"main.{t} (", f"main.{t}_new (", 1))
+            cl = ",".join(r[1] for r in conn.execute(f"PRAGMA main.table_info({t})"))
+            conn.execute(f"INSERT INTO main.{t}_new({cl}) SELECT {cl} FROM main.{t}")
+            conn.execute(f"DROP TABLE main.{t}")
+            conn.execute(f"ALTER TABLE main.{t}_new RENAME TO {t}")
+        seed_sequences(conn)
+        bad = conn.execute("PRAGMA main.foreign_key_check").fetchall()
+        if bad:
+            raise RuntimeError(f"foreign key check failed after rebuild: {bad[:5]}")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+    print(f"ids made never-reused in: {', '.join(old)}", flush=True)
 
 
 def migrate_legacy(p: dict) -> None:
@@ -242,6 +303,7 @@ def migrate_legacy(p: dict) -> None:
               " FROM old.blobs")
     c.execute("INSERT INTO log.blob_refs(parent,child)"
               " SELECT unhex(parent),unhex(child) FROM old.blob_refs")
+    seed_sequences(c)
     c.execute("COMMIT")
     c.execute("DETACH DATABASE old")
     c.execute("PRAGMA main.wal_checkpoint(TRUNCATE)")
