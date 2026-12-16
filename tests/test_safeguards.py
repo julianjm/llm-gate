@@ -100,7 +100,7 @@ class Streaming(unittest.TestCase):
         self.assertEqual(strip(out), strip(raw))
         # the classifier saw the streamed input, the trimmed context, no thinking
         sent = fake.bodies[0]["messages"]
-        self.assertEqual([m["role"] for m in sent], ["system", "user", "user"])
+        self.assertEqual([m["role"] for m in sent], ["system", "user"])
         user = "\n".join(m["content"] for m in sent[1:])
         self.assertIn('"input": {"command": "ls"}', user)
         self.assertNotIn("rule_roots", user)
@@ -210,7 +210,7 @@ def result(n, text="output"):
 
 class Transcript(unittest.TestCase):
     def text(self, msgs):
-        return "\n".join(sg.render_transcript(msgs))
+        return "\n".join(line.text for line in sg.render_transcript(msgs))
 
     def test_budget_keeps_request_and_newest(self):
         msgs = [{"role": "user", "content": [{"type": "text", "text": "R" * 1900} for _ in range(10)]
@@ -250,19 +250,24 @@ class Transcript(unittest.TestCase):
         msgs = [said("go")] + [called(i, 1000) for i in range(40)] + [called(99, 90_000)]
         self.assertIn("cmd99;", self.text(msgs))
 
-    def test_history_mostly_extends_the_previous_one(self):
+    def chat(self, msgs, n):
+        ev = sg.Evaluator(model="m", request={"messages": msgs}, entry=ENTRY, post=None, log=None)
+        call = called(n, 300)["content"][1]
+        return ev.body([sg.ToolUse(call["id"], call["name"], call["input"])])["messages"]
+
+    def test_request_starts_with_the_whole_previous_one(self):
         msgs, prev, extended, total = [said("go " + "r" * 1500)], None, 0, 0
         for i in range(400):
+            sent = self.chat(msgs, i)
+            self.assertLess(sum(len(m["content"]) for m in sent), sg.TRANSCRIPT_CHAR_BUDGET * 1.3)
+            self.assertEqual([m["role"] for m in sent[-2:]], ["assistant", "user"] if i else ["system", "user"])
+            if prev is not None:
+                total += 1
+                extended += sent[:len(prev)] == prev
+            prev = sent
             msgs += [called(i, 300), result(i)]
             if i % 25 == 0:
                 msgs.append(said(f"note {i} " + "n" * 200))
-            parts = sg.render_transcript(msgs)
-            self.assertLess(sum(map(len, parts)), sg.TRANSCRIPT_CHAR_BUDGET + 3000)
-            self.assertEqual(parts, sg.render_transcript(msgs))
-            if prev is not None:
-                total += 1
-                extended += parts[:len(prev)] == prev
-            prev = parts
         self.assertGreater(extended / total, 0.9)
 
     def test_odd_input(self):
