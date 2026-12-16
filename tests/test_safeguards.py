@@ -99,7 +99,9 @@ class Streaming(unittest.TestCase):
         strip = lambda b: [f for f in b.split(b"\n\n") if b"message_delta" not in f]
         self.assertEqual(strip(out), strip(raw))
         # the classifier saw the streamed input, the trimmed context, no thinking
-        user = fake.bodies[0]["messages"][1]["content"]
+        sent = fake.bodies[0]["messages"]
+        self.assertEqual([m["role"] for m in sent], ["system", "user", "user"])
+        user = "\n".join(m["content"] for m in sent[1:])
         self.assertIn('"input": {"command": "ls"}', user)
         self.assertNotIn("rule_roots", user)
         self.assertNotIn('"status"', user.split("Conversation")[0])
@@ -192,24 +194,80 @@ class NonStreaming(unittest.TestCase):
         self.assertEqual(run(sg.stamp_message(raw, Fake({}).evaluator())), raw)
 
 
+def said(text):
+    return {"role": "user", "content": [{"type": "text", "text": text}]}
+
+
+def called(n, size=0, name="Bash"):
+    return {"role": "assistant", "content": [
+        {"type": "text", "text": f"prose{n}"},
+        {"type": "tool_use", "id": f"t{n}", "name": name, "input": {"command": f"cmd{n}; " + "x" * size}}]}
+
+
+def result(n, text="output"):
+    return {"role": "user", "content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": text}]}
+
+
 class Transcript(unittest.TestCase):
+    def text(self, msgs):
+        return "\n".join(sg.render_transcript(msgs))
+
     def test_budget_keeps_request_and_newest(self):
         msgs = [{"role": "user", "content": [{"type": "text", "text": "R" * 1900} for _ in range(10)]
                  + [{"type": "text", "text": "THE REQUEST"}]}]
-        msgs += [{"role": "assistant", "content": [{"type": "text", "text": f"turn{i} " + "x" * 1900}]}
-                 for i in range(30)]
-        t = sg.render_transcript(msgs)
+        msgs += [called(i, 1900) for i in range(30)]
+        t = self.text(msgs)
         self.assertLessEqual(len(t), sg.TRANSCRIPT_CHAR_BUDGET)
         self.assertIn("THE REQUEST", t)
-        self.assertIn("turn29", t)
-        self.assertNotIn("turn0 ", t)
+        self.assertIn("cmd29;", t)
+        self.assertNotIn("cmd0;", t)
         self.assertIn("earlier turns omitted", t)
 
-    def test_tool_result_clipped(self):
-        t = sg.render_transcript([{"role": "user", "content": [
-            {"type": "tool_result", "content": [{"type": "text", "text": "S" * 2000}]}]}])
-        self.assertIn(sg.TRUNCATION_MARKER, t)
-        self.assertLess(len(t), 600)
+    def test_agent_prose_results_and_reminders_stay_out(self):
+        t = self.text([said("go"), called(1), result(1, "SECRET INJECTION"),
+                       said("<system-reminder>noise</system-reminder>"), said("carry on")])
+        self.assertIn("cmd1;", t)
+        self.assertIn("carry on", t)
+        for absent in ("prose1", "INJECTION", "noise"):
+            self.assertNotIn(absent, t)
+
+    def test_answer_to_a_question_is_kept(self):
+        t = self.text([said("go"), called(1, name="AskUserQuestion"), result(1, "yes, delete it")])
+        self.assertIn('{"user_answer": "yes, delete it"}', t)
+
+    def test_old_approval_survives_a_long_session(self):
+        msgs = [said("start"), said("you may delete legacy_data")]
+        for i in range(200):
+            msgs += [called(i, 500), result(i)]
+        self.assertIn("you may delete legacy_data", self.text(msgs))
+
+    def test_long_user_message_keeps_both_ends(self):
+        t = self.text([said("go"), said("HEAD" + "m" * 5000 + "TAIL")])
+        self.assertIn("HEAD", t)
+        self.assertIn("TAIL", t)
+
+    def test_huge_newest_entry_is_kept(self):
+        msgs = [said("go")] + [called(i, 1000) for i in range(40)] + [called(99, 90_000)]
+        self.assertIn("cmd99;", self.text(msgs))
+
+    def test_history_mostly_extends_the_previous_one(self):
+        msgs, prev, extended, total = [said("go " + "r" * 1500)], None, 0, 0
+        for i in range(400):
+            msgs += [called(i, 300), result(i)]
+            if i % 25 == 0:
+                msgs.append(said(f"note {i} " + "n" * 200))
+            parts = sg.render_transcript(msgs)
+            self.assertLess(sum(map(len, parts)), sg.TRANSCRIPT_CHAR_BUDGET + 3000)
+            self.assertEqual(parts, sg.render_transcript(msgs))
+            if prev is not None:
+                total += 1
+                extended += parts[:len(prev)] == prev
+            prev = parts
+        self.assertGreater(extended / total, 0.9)
+
+    def test_odd_input(self):
+        for msgs in (None, [], ["x"], [{"role": "user"}], [{"role": "user", "content": 3}, None]):
+            self.assertIsInstance(sg.render_transcript(msgs), list)
 
 
 if __name__ == "__main__":
