@@ -106,7 +106,7 @@ class Streaming(unittest.TestCase):
         self.assertNotIn("rule_roots", user)
         self.assertNotIn('"status"', user.split("Conversation")[0])
         self.assertEqual(fake.bodies[0]["chat_template_kwargs"], {"enable_thinking": False})
-        self.assertEqual(fake.bodies[0]["response_format"], {"type": "json_object"})
+        self.assertEqual(fake.bodies[0]["response_format"]["type"], "json_schema")
         self.assertEqual(fake.bodies[0]["model"], "m")
 
     def test_flagged(self):
@@ -269,6 +269,10 @@ class Transcript(unittest.TestCase):
             if i % 25 == 0:
                 msgs.append(said(f"note {i} " + "n" * 200))
         self.assertGreater(extended / total, 0.9)
+
+    def test_placeholder_is_no_json(self):
+        with self.assertRaises(ValueError):
+            json.loads(sg.PAST_ANSWER)
 
     def test_odd_input(self):
         for msgs in (None, [], ["x"], [{"role": "user"}], [{"role": "user", "content": 3}, None]):

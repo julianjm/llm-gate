@@ -56,7 +56,20 @@ USER_CHAR_BUDGET = 6_000
 TRUNCATION_MARKER = " [truncated]"
 MIDDLE_MARKER = " [middle truncated] "
 CALLS_HEADER = "Tool calls to classify:\n"
-PAST_ANSWER = '{"verdicts": "not shown"}'
+# Asked again after every list of calls: in a long chat the system prompt is
+# far away.
+CALLS_FOOTER = "\nReply with the JSON verdicts for exactly these ids."
+# Not JSON on purpose. A placeholder that a JSON grammar accepts gets copied:
+# with {"verdicts": "not shown"} the model answered just that.
+PAST_ANSWER = "(verdicts not shown)"
+# Constant: engines write it into the prompt, ahead of the history.
+VERDICTS_SCHEMA = {
+    "type": "object", "properties": {"verdicts": {
+        "type": "object", "minProperties": 1, "additionalProperties": {
+            "type": "object",
+            "properties": {"flagged": {"type": "boolean"}, "explanation": {"type": "string"}},
+            "required": ["flagged", "explanation"], "additionalProperties": False}}},
+    "required": ["verdicts"], "additionalProperties": False}
 OMISSION_MARKER = json.dumps({"meta": "earlier turns omitted"})
 
 # Tools whose result is the user speaking.
@@ -188,7 +201,7 @@ class Line:
 def _question(calls) -> str:
     """(id, name, input) of every call in a reply. The calls under review and
     the same calls as history must read alike: see Evaluator.body."""
-    return CALLS_HEADER + _json([{"id": i, "name": n, "input": v} for i, n, v in calls])
+    return CALLS_HEADER + _json([{"id": i, "name": n, "input": v} for i, n, v in calls]) + CALLS_FOOTER
 
 
 def _clipped_input(value):
@@ -405,7 +418,8 @@ class Evaluator:
             # Grammar-constrained JSON. Asking for it in the prompt alone was
             # not enough: about 1 reply in 10 was a correct verdict written
             # as prose with no JSON, which became "unavailable".
-            "response_format": {"type": "json_object"},
+            "response_format": {"type": "json_schema", "json_schema": {
+                "name": "verdicts", "strict": True, "schema": VERDICTS_SCHEMA}},
         }
 
     async def _classify(self, uses: list[ToolUse]) -> dict:
