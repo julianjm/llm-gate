@@ -220,6 +220,68 @@ class Limits:
             self.inflight[key_id] = max(0, self.inflight.get(key_id, 1) - 1)
 
 
+class FirstToken:
+    """Finds the moment a reply starts carrying generated output.
+
+    The first bytes of an SSE stream say nothing about the prefill: engines
+    open the stream at once with an empty role delta (or message_start) and
+    send keep-alive comments while they still read the prompt. TTFT is taken
+    from the first event with text, reasoning or a tool call in it.
+
+    feed() returns True from the chunk that completes that event onwards. Only
+    the unfinished last line is kept, so nothing is buffered on the way."""
+
+    def __init__(self):
+        self.tail = b""
+        self.seen = False
+
+    def feed(self, chunk: bytes) -> bool:
+        if self.seen:
+            return True
+        *lines, self.tail = (self.tail + chunk).split(b"\n")
+        self.seen = any(self._has_output(line) for line in lines)
+        if self.seen:
+            self.tail = b""
+        return self.seen
+
+    @staticmethod
+    def _has_output(line: bytes) -> bool:
+        if not line.startswith(b"data:"):
+            return False
+        try:
+            ev = json.loads(line[5:])
+        except ValueError:  # [DONE], or not JSON
+            return False
+        if not isinstance(ev, dict):
+            return False
+        kind = ev.get("type")
+        if isinstance(kind, str):
+            # Messages API. A tool call counts from its opening block, which
+            # carries the name the model wrote.
+            if kind == "content_block_start":
+                block = ev.get("content_block")
+                return isinstance(block, dict) and (
+                    str(block.get("type", "")).endswith("tool_use")
+                    or bool(block.get("text") or block.get("thinking")))
+            if kind == "content_block_delta":
+                delta = ev.get("delta")
+                return isinstance(delta, dict) and any(
+                    delta.get(k) for k in ("text", "thinking", "partial_json"))
+            # Responses API and transcriptions: response.output_text.delta...
+            return kind.endswith(".delta") and bool(ev.get("delta"))
+        # Chat completions, and `text` for plain completions.
+        for choice in ev.get("choices") or []:
+            if not isinstance(choice, dict):
+                continue
+            delta = choice.get("delta")
+            if choice.get("text") or (isinstance(delta, dict) and any(
+                    delta.get(k) for k in ("content", "reasoning_content",
+                                           "reasoning", "tool_calls",
+                                           "function_call", "refusal"))):
+                return True
+        return False
+
+
 class Gateway:
     def __init__(self, conn, blobs, cfg):
         self.conn = conn
@@ -895,6 +957,10 @@ class Gateway:
             chunks: list[bytes] = []
             total, ttft = 0, None
             broken = None
+            # Only a text stream has a first token to look for. Audio, JSON
+            # and errors are timed by their first bytes.
+            first = (FirstToken() if is_sse and resp.status_code == 200
+                     and path not in TTS_PATHS else None)
 
             def keep(out: bytes) -> bytes:
                 nonlocal total
@@ -905,7 +971,7 @@ class Gateway:
 
             try:
                 async for chunk in resp.aiter_raw():
-                    if ttft is None and chunk:
+                    if ttft is None and chunk and (first is None or first.feed(chunk)):
                         ttft = int((time.perf_counter() - t_start) * 1000)
                     for out in await shaped(chunk):
                         yield keep(out)
