@@ -40,7 +40,7 @@ by one byte early on costs a full re-prefill.
   verdicts are attached, as the Anthropic API does (see `safeguards.py`).
 - **Speech.** Optional routes to OpenAI-compatible transcription
   (`/v1/audio/transcriptions`, plus the `/v1/realtime` WebSocket) and speech
-  synthesis (`/v1/audio/speech`) services. Audio is logged and can be played
+  synthesis (`/v1/audio/speech`, `/v1/audio/voices`) services. Audio is logged and can be played
   in the UI.
 - **Default deny.** Only known API paths are forwarded. Paths are normalised
   before they are checked, so `..` segments cannot reach other endpoints of
@@ -61,7 +61,7 @@ flowchart LR
     proxy --> gw
     gw -- "/v1/messages, /v1/responses" --> agentic["AGENTIC_BASE<br/>(optional, else engine)"]
     gw -- "/v1/audio/transcriptions, /v1/realtime" --> stt["STT_BASE<br/>(optional)"]
-    gw -- "/v1/audio/speech" --> tts["TTS_BASE<br/>(optional)"]
+    gw -- "/v1/audio/speech, /v1/audio/voices" --> tts["TTS_BASE<br/>(optional)"]
     gw -- "everything else allowed" --> engine["ENGINE_BASE<br/>(the engine)"]
 ```
 

@@ -92,11 +92,15 @@ STT_PATHS = ("/v1/audio/transcriptions",)
 # Text-to-speech (TTS_BASE). The response is audio, so it is logged as a
 # playable blob instead of text.
 TTS_PATHS = ("/v1/audio/speech",)
+# The voices that service offers. Not part of OpenAI's API, but many clients
+# ask here to fill their voice menu. Read only: some services also accept
+# POST, to add voices, and that is not forwarded.
+TTS_VOICES_PATH = "/v1/audio/voices"
 # Token counting only tokenizes, it never generates, so it is exempt from the
 # per-minute and concurrency limits. Claude Code fires dozens of these in the
 # same second when it resumes a conversation, which would exhaust the minute
 # and get the real /v1/messages turn that follows refused with 429.
-UNLIMITED_PATHS = TTS_PATHS + ("/v1/messages/count_tokens",)
+UNLIMITED_PATHS = TTS_PATHS + (TTS_VOICES_PATH, "/v1/messages/count_tokens")
 SPEECH_MEDIA = {"mp3": "audio/mpeg", "opus": "audio/ogg", "aac": "audio/aac",
                 "flac": "audio/flac", "wav": "audio/wav", "pcm": "audio/pcm"}
 # Realtime transcription over WebSocket, relayed to the same stt stack.
@@ -698,7 +702,7 @@ class Gateway:
 
     # ---------------------------------------------------------------- proxy
 
-    def route_for(self, path: str) -> str | None:
+    def route_for(self, path: str, method: str = "GET") -> str | None:
         """Upstream for an already cleaned path (see clean_path), or None.
         Default deny: unknown paths, and those whose upstream is not
         configured, are not forwarded."""
@@ -706,7 +710,7 @@ class Gateway:
             return self.cfg.get("agentic_base") or self.cfg["engine_base"]
         if path in STT_PATHS:
             return self.cfg.get("stt_base") or None
-        if path in TTS_PATHS:
+        if path in TTS_PATHS or (path == TTS_VOICES_PATH and method == "GET"):
             return self.cfg.get("tts_base") or None
         if _under(path, ENGINE_PREFIXES):
             return self.cfg["engine_base"]
@@ -727,7 +731,7 @@ class Gateway:
 
         # Every decision below, and the upstream URL, use the cleaned path.
         path = clean_path(request.url.path)
-        upstream = self.route_for(path) if path is not None else None
+        upstream = self.route_for(path, request.method) if path is not None else None
         if upstream is None:
             return self.deny(request, "path_not_allowed", 404,
                              f"This proxy does not forward {request.url.path}.",

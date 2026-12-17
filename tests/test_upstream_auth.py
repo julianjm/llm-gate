@@ -73,6 +73,7 @@ class UpstreamAuth(unittest.TestCase):
         self.assertEqual(self.send(gw, seen, "POST", "/v1/messages"),
                          ("agentic", "Bearer A"))
         self.assertEqual(self.send(gw, seen, "POST", "/v1/audio/speech"), ("tts", None))
+        self.assertEqual(self.send(gw, seen, "GET", "/v1/audio/voices"), ("tts", None))
 
     def test_messages_use_the_engine_key_without_an_agentic_upstream(self):
         gw, seen = make_gateway(engine_api_key="E", agentic_api_key="A")

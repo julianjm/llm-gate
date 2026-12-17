@@ -52,6 +52,13 @@ class RouteFor(unittest.TestCase):
         self.assertIsNone(gw.route_for("/metrics_dump"))
         self.assertEqual(gw.route_for("/v1/models/some-model"), "http://engine")
 
+    def test_voice_list_is_read_only_and_needs_a_tts_upstream(self):
+        self.assertIsNone(self.gw().route_for("/v1/audio/voices"))
+        gw = self.gw(tts_base="http://tts")
+        self.assertEqual(gw.route_for("/v1/audio/voices", "GET"), "http://tts")
+        self.assertIsNone(gw.route_for("/v1/audio/voices", "POST"))
+        self.assertIsNone(gw.route_for("/v1/audio/voices/x"))
+
     def test_messages_go_to_the_engine_without_an_agentic_upstream(self):
         self.assertEqual(self.gw().route_for("/v1/messages"), "http://engine")
         gw = self.gw(agentic_base="http://agentic")
