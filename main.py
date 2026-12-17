@@ -67,6 +67,12 @@ def main() -> int:
         # Optional speech services. Unset: their paths are not forwarded.
         "stt_base": env("STT_BASE"),
         "tts_base": env("TTS_BASE"),
+        # Optional credential for each upstream, sent as a bearer token.
+        # Unset: requests to it carry no auth.
+        "engine_api_key": env("ENGINE_API_KEY", cast=str.strip),
+        "agentic_api_key": env("AGENTIC_API_KEY", cast=str.strip),
+        "stt_api_key": env("STT_API_KEY", cast=str.strip),
+        "tts_api_key": env("TTS_API_KEY", cast=str.strip),
         # Model logged for a realtime session whose client names none.
         "stt_default_model": env("STT_DEFAULT_MODEL"),
         "trusted_proxies": trusted,

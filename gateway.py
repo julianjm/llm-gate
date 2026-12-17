@@ -62,8 +62,9 @@ DROP_REQ = {
     "host", "content-length", "connection", "keep-alive", "transfer-encoding",
     "te", "trailer", "upgrade", "proxy-authorization", "proxy-connection",
     "expect", "accept-encoding",
-    # Client credentials stop here. The upstreams have no inbound auth and
-    # must never receive a key belonging to this proxy's trust domain.
+    # Client credentials stop here: an upstream must never receive a key
+    # belonging to this proxy's trust domain. If it needs auth of its own,
+    # upstream_auth() adds the key configured for it.
     "x-api-key", "authorization",
 }
 DROP_RESP = {
@@ -300,13 +301,24 @@ class Gateway:
         self._served: tuple[float, str | None] = (0.0, None)
         self._served_lock = asyncio.Lock()
 
+    def upstream_auth(self, base: str) -> dict:
+        """Auth header for the upstream at this base URL; empty when no key
+        is configured for it. Looked up by URL, so /v1/messages falling back
+        to the engine uses the engine's key."""
+        for name in ("engine", "agentic", "stt", "tts"):
+            token = self.cfg.get(f"{name}_api_key")
+            if token and self.cfg.get(f"{name}_base") == base:
+                return {"authorization": f"Bearer {token}"}
+        return {}
+
     # ------------------------------------------------------------- aliases
 
     async def _engine_models(self) -> tuple[int, dict | None, bytes]:
         """The engine's own /v1/models: status, parsed body (None if not
         JSON) and raw bytes."""
-        r = await self.client.get(self.cfg["engine_base"].rstrip("/") + "/v1/models",
-                                  timeout=10.0)
+        base = self.cfg["engine_base"]
+        r = await self.client.get(base.rstrip("/") + "/v1/models",
+                                  headers=self.upstream_auth(base), timeout=10.0)
         try:
             data = r.json()
         except ValueError:
@@ -572,7 +584,7 @@ class Gateway:
         base = self.cfg["stt_base"]
         url = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
         url = url.rstrip("/") + ws.url.path + (f"?{ws.url.query}" if ws.url.query else "")
-        headers = {}
+        headers = self.upstream_auth(base)
         if ("openai-beta.realtime-v1" in offered
                 or "realtime=v1" in ws.headers.get("openai-beta", "")):
             headers["OpenAI-Beta"] = "realtime=v1"
@@ -892,6 +904,7 @@ class Gateway:
 
         headers = {k: v for k, v in request.headers.items()
                    if k.lower() not in DROP_REQ}
+        headers.update(self.upstream_auth(upstream))
         url = upstream.rstrip("/") + path
         if request.url.query:
             url += "?" + request.url.query
@@ -1030,8 +1043,9 @@ class Gateway:
     async def _classifier_post(self, body: dict) -> tuple[int, bytes]:
         """Auto mode classifier call, straight to the engine: it is the
         gateway's own request, so it skips the messages upstream and the key limits."""
-        r = await self.client.post(
-            self.cfg["engine_base"].rstrip("/") + "/v1/chat/completions", json=body)
+        base = self.cfg["engine_base"]
+        r = await self.client.post(base.rstrip("/") + "/v1/chat/completions",
+                                   headers=self.upstream_auth(base), json=body)
         return r.status_code, r.content
 
     def _classifier_log(self, ctx, body, status, payload, t0, error):

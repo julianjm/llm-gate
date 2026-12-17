@@ -5,9 +5,9 @@
 #   :3033  management  users, keys, limits, consumption and the log viewer;
 #                      keep it off the internet
 #
-# The upstreams (engine, optional messages layer, optional speech services)
-# have no auth of their own, so the guarantee depends on nothing but this
-# gateway being reachable from outside. Pin that down with a firewall rule.
+# Unless the upstreams (engine, optional messages layer, optional speech
+# services) have auth of their own (see *_API_KEY in .env.example), the
+# guarantee depends on nothing but this gateway being reachable from outside. Pin that down with a firewall rule.
 #
 # Configuration lives in .env (copy .env.example).
 

@@ -77,8 +77,10 @@ Earlier versions kept everything in one `proxy.db`. It is split
 automatically on the first start and kept as `proxy.db.migrated`, which can
 be deleted once the new files are checked.
 
-The upstreams are assumed to have no auth of their own. Client credentials (`Authorization`, `x-api-key`) are
-removed before a request is forwarded.
+Client credentials (`Authorization`, `x-api-key`) are removed before a request
+is forwarded. If an upstream requires auth of its own, set its `*_API_KEY` and
+the gateway sends that key as a bearer token; otherwise requests to it carry
+no auth.
 
 ### When a request body is changed
 
@@ -141,6 +143,7 @@ All settings are environment variables. `.env.example` documents each one.
 | `ENGINE_BASE` | `http://localhost:8000` | The engine (`VLLM_BASE` is still read, with a warning) |
 | `AGENTIC_BASE` | unset (engine) | Upstream for `/v1/messages`, `/v1/responses`, `/v1/conversations` |
 | `STT_BASE`, `TTS_BASE` | unset (disabled) | Speech services |
+| `ENGINE_API_KEY`, `AGENTIC_API_KEY`, `STT_API_KEY`, `TTS_API_KEY` | unset (no auth) | Key sent to that upstream as a bearer token |
 | `TRUSTED_PROXIES` | `127.0.0.1/32` | CIDRs whose `X-Forwarded-For` is believed |
 | `MODEL_ALIASES` | none | Comma-separated aliases for the served model |
 | `INJECT_STREAM_USAGE` | `false` | Ask for usage on streamed OpenAI requests |
